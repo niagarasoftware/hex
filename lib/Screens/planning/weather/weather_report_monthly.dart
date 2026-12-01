@@ -1,7 +1,6 @@
 import 'dart:typed_data';
 import 'package:excel/excel.dart';
 
-import 'package:data_table_2/data_table_2.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart' hide Border;
 import 'package:intl/intl.dart';
@@ -15,19 +14,26 @@ if (dart.library.html) 'package:hex/Screens/planning/weather/widgets/weather_exc
 import '../../../repository/repository.dart';
 import '../../../services/http_service.dart';
 
-enum ReportType {
-  today,
-  weekly,
-  monthly,
-}
+// ============================================================
+// COLORS
+// ============================================================
+
+const Color _kHeader = Color(0xFF15334D);
+const Color _kNavy = Color(0xFF15334D);
+const Color _kLine = Color(0xFF2374C6);
+const Color _kChip = Color(0xFFE2EDF8);
+const Color _kInk = Color(0xFF10243E);
+const Color _kMuted = Color(0xFF405673);
+const Color _kBg = Color(0xFFF5F8FB);
+const Color _kBorder = Color(0xFFE0E8F0);
+const Color _kGreen = Color(0xFF16A34A);
+const Color _kRed = Color(0xFFDC2626);
+const Color _kGrey = Color(0xFF64748B);
+
+enum ReportType { today, weekly, monthly }
 
 class SensorDailyReport {
   final String date;
-
-  // Kept internally only for average calculation.
-  // Not shown in weekly/monthly UI.
-  final double totalValue;
-
   final double minValue;
   final double maxValue;
   final double averageValue;
@@ -35,7 +41,6 @@ class SensorDailyReport {
 
   const SensorDailyReport({
     required this.date,
-    required this.totalValue,
     required this.minValue,
     required this.maxValue,
     required this.averageValue,
@@ -62,21 +67,19 @@ class SensorHourlyReportPage extends StatefulWidget {
   });
 
   @override
-  State<SensorHourlyReportPage> createState() =>
-      _SensorHourlyReportPageState();
+  State<SensorHourlyReportPage> createState() => _SensorHourlyReportPageState();
 }
 
-class _SensorHourlyReportPageState
-    extends State<SensorHourlyReportPage> {
+class _SensorHourlyReportPageState extends State<SensorHourlyReportPage> {
   final Repository repository = Repository(HttpService());
 
   ReportType selectedReportType = ReportType.today;
-
   DateTime selectedDate = DateTime.now();
 
   bool isLoading = false;
-  bool isGraphView = true;
   bool isDownloading = false;
+  bool showGraph = true;
+  bool showTable = true;
 
   List<SensorHourReportGsm> hourlyReport = [];
   List<SensorDailyReport> dailyReport = [];
@@ -88,32 +91,10 @@ class _SensorHourlyReportPageState
   }
 
   // ============================================================
-  // MAIN FETCH
+  // FETCH
   // ============================================================
 
   Future<void> fetchReport() async {
-    switch (selectedReportType) {
-      case ReportType.today:
-        await fetchTodayReport();
-        break;
-
-      case ReportType.weekly:
-        await fetchWeeklyReport();
-        break;
-
-      case ReportType.monthly:
-        await fetchMonthlyReport();
-        break;
-    }
-  }
-
-  // ============================================================
-  // TODAY REPORT
-  // ============================================================
-
-  Future<void> fetchTodayReport() async {
-    if (!mounted) return;
-
     setState(() {
       isLoading = true;
       hourlyReport = [];
@@ -121,432 +102,137 @@ class _SensorHourlyReportPageState
     });
 
     try {
-      final String date =
-      DateFormat('yyyy-MM-dd').format(selectedDate);
+      final DateTime end = _rangeEnd();
 
-      final response = await repository.getweatherReport({
-        "userId": widget.userId,
-        "controllerId": widget.controllerId,
-        "fromDate": date,
-        "toDate": date,
-      });
-
-      debugPrint('API Status Code: ${response.statusCode}');
-      debugPrint('API Response Body: ${response.body}');
+      // Today -> 1 day, Weekly -> last 7 days, Monthly -> last 30 days
+      final int daysBack = selectedReportType == ReportType.today
+          ? 0
+          : selectedReportType == ReportType.weekly
+          ? 6
+          : 29;
 
       final WeatherReportModel model =
-      weatherReportModelFromJson(
-        response.body,
-      );
+      await _fetchModel(end.subtract(Duration(days: daysBack)), end);
 
-      final List<SensorHourReportGsm> temp = [];
+      if (!mounted) return;
 
-      for (final datum in model.data) {
-        final Map<String, String> hours =
-        _getHours(datum);
-
-        for (final entry in hours.entries) {
-          final String hour = entry.key;
-          final String raw = entry.value;
-
-          if (!_canUseHour(
-            date: datum.date,
-            hour: hour,
-          )) {
-            continue;
-          }
-
-          final SensorHourReportGsm? parsed =
-          parseSensorHourData(
-            raw: raw,
-            hour: hour,
-            deviceSrNo: widget.deviceSrNo,
-            targetSensor: widget.sensorSrNo,
-          );
-
-          if (parsed != null) {
-            temp.add(parsed);
-          }
+      setState(() {
+        if (selectedReportType == ReportType.today) {
+          hourlyReport = _buildHourlyList(model);
+        } else {
+          dailyReport = calculateDailyReport(model);
         }
-      }
-
-      temp.sort((a, b) {
-        final int aHour =
-            int.tryParse(
-              a.hour.split(':').first,
-            ) ??
-                0;
-
-        final int bHour =
-            int.tryParse(
-              b.hour.split(':').first,
-            ) ??
-                0;
-
-        return aHour.compareTo(bHour);
-      });
-
-      if (!mounted) return;
-
-      setState(() {
-        hourlyReport = temp;
       });
     } catch (e, stackTrace) {
-      debugPrint(
-        'Today report error: $e',
-      );
-      debugPrint(
-        '$stackTrace',
-      );
-
-      if (mounted) {
-        _showError(
-          'Unable to load today report',
-        );
-      }
+      debugPrint('Report error: $e\n$stackTrace');
+      if (mounted) _showError('Unable to load report');
     } finally {
-      if (mounted) {
-        setState(() {
-          isLoading = false;
-        });
-      }
+      if (mounted) setState(() => isLoading = false);
     }
   }
 
-  // ============================================================
-  // WEEKLY REPORT
-  // LAST 7 DAYS INCLUDING SELECTED DATE
-  // ============================================================
-
-  Future<void> fetchWeeklyReport() async {
-    if (!mounted) return;
-
-    setState(() {
-      isLoading = true;
-      hourlyReport = [];
-      dailyReport = [];
+  Future<WeatherReportModel> _fetchModel(DateTime from, DateTime to) async {
+    final response = await repository.getweatherReport({
+      'userId': widget.userId,
+      'controllerId': widget.controllerId,
+      'fromDate': DateFormat('yyyy-MM-dd').format(from),
+      'toDate': DateFormat('yyyy-MM-dd').format(to),
     });
-
-    try {
-      DateTime endDate =
-      _dateOnly(selectedDate);
-
-      final DateTime today =
-      _dateOnly(DateTime.now());
-
-      // Never request future date.
-      if (endDate.isAfter(today)) {
-        endDate = today;
-      }
-
-      // Last 7 days including selected date.
-      final DateTime startDate =
-      endDate.subtract(
-        const Duration(days: 6),
-      );
-
-      final String fromDate =
-      DateFormat('yyyy-MM-dd').format(
-        startDate,
-      );
-
-      final String toDate =
-      DateFormat('yyyy-MM-dd').format(
-        endDate,
-      );
-
-      debugPrint(
-        'Weekly report: $fromDate -> $toDate',
-      );
-
-      final response =
-      await repository.getweatherReport({
-        "userId": widget.userId,
-        "controllerId": widget.controllerId,
-        "fromDate": fromDate,
-        "toDate": toDate,
-      });
-
-      debugPrint('API Status Code: ${response.statusCode}');
-      debugPrint('API Response Body: ${response.body}');
-
-      final WeatherReportModel model =
-      weatherReportModelFromJson(
-        response.body,
-      );
-
-      final List<SensorDailyReport> result =
-      calculateDailyReport(
-        model,
-      );
-
-      if (!mounted) return;
-
-      setState(() {
-        dailyReport = result;
-      });
-    } catch (e, stackTrace) {
-      debugPrint(
-        'Weekly report error: $e',
-      );
-      debugPrint(
-        '$stackTrace',
-      );
-
-      if (mounted) {
-        _showError(
-          'Unable to load weekly report',
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          isLoading = false;
-        });
-      }
-    }
+    debugPrint('API Status Code: ${response.statusCode}');
+    debugPrint('API Response Body: ${response.body}');
+    return weatherReportModelFromJson(response.body);
   }
 
-  // ============================================================
-  // MONTHLY REPORT
-  // ============================================================
-  Future<void> fetchMonthlyReport() async {
-    if (!mounted) return;
-
-    setState(() {
-      isLoading = true;
-      hourlyReport = [];
-      dailyReport = [];
-    });
-
-    try {
-      DateTime endDate = _dateOnly(selectedDate);
-
-      final DateTime today =
-      _dateOnly(DateTime.now());
-
-      // Do not allow future end date.
-      if (endDate.isAfter(today)) {
-        endDate = today;
-      }
-
-
-      final DateTime startDate =
-      endDate.subtract(
-        const Duration(days: 29),
-      );
-
-      final String fromDate =
-      DateFormat('yyyy-MM-dd').format(
-        startDate,
-      );
-
-      final String toDate =
-      DateFormat('yyyy-MM-dd').format(
-        endDate,
-      );
-
-      debugPrint(
-        'Last 30 Days report: $fromDate -> $toDate',
-      );
-
-      final response =
-      await repository.getweatherReport({
-        "userId": widget.userId,
-        "controllerId": widget.controllerId,
-        "fromDate": fromDate,
-        "toDate": toDate,
-      });
-
-      debugPrint('API Status Code: ${response.statusCode}');
-      debugPrint('API Response Body: ${response.body}');
-
-      final WeatherReportModel model =
-      weatherReportModelFromJson(
-        response.body,
-      );
-
-      final List<SensorDailyReport> result =
-      calculateDailyReport(
-        model,
-      );
-
-      if (!mounted) return;
-
-      setState(() {
-        dailyReport = result;
-      });
-    } catch (e, stackTrace) {
-      debugPrint(
-        'Last 30 Days report error: $e',
-      );
-
-      debugPrint(
-        '$stackTrace',
-      );
-
-      if (mounted) {
-        _showError(
-          'Unable to load last 30 days report',
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          isLoading = false;
-        });
-      }
-    }
+  // Never go beyond today.
+  DateTime _rangeEnd() {
+    final DateTime end = _dateOnly(selectedDate);
+    final DateTime today = _dateOnly(DateTime.now());
+    return end.isAfter(today) ? today : end;
   }
 
-  List<SensorDailyReport> calculateDailyReport(
-      WeatherReportModel model,
-      ) {
-    if (model.data.isEmpty) return [];
-    final List<SensorDailyReport> result = [];
+  DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  // ============================================================
+  // DATA HELPERS
+  // ============================================================
+
+  List<SensorHourReportGsm> _buildHourlyList(
+      WeatherReportModel model, {
+        bool skipEmpty = false,
+      }) {
+    final List<SensorHourReportGsm> list = [];
 
     for (final datum in model.data) {
-      final Map<String, String> hours =
-      _getHours(datum);
+      for (final entry in _getHours(datum).entries) {
+        if (!_canUseHour(date: datum.date, hour: entry.key)) continue;
+        if (skipEmpty && entry.value.trim().isEmpty) continue;
 
-      final List<double> validValues = [];
-
-      for (final entry in hours.entries) {
-        final String hour = entry.key;
-        final String raw = entry.value;
-
-        // Today -> do not include future hours.
-        if (!_canUseHour(
-          date: datum.date,
-          hour: hour,
-        )) {
-          continue;
-        }
-
-        // Empty API hour is not valid.
-        if (raw.trim().isEmpty) {
-          continue;
-        }
-
-        final SensorHourReportGsm? parsed =
-        parseSensorHourData(
-          raw: raw,
-          hour: hour,
+        final parsed = parseSensorHourData(
+          raw: entry.value,
+          hour: entry.key,
           deviceSrNo: widget.deviceSrNo,
           targetSensor: widget.sensorSrNo,
         );
 
-        if (parsed == null) {
-          continue;
-        }
+        if (parsed != null) list.add(parsed);
+      }
+    }
 
-        if (parsed.value.trim().isEmpty ||
-            parsed.value == 'NA') {
-          continue;
-        }
+    list.sort((a, b) => _hourOf(a.hour).compareTo(_hourOf(b.hour)));
+    return list;
+  }
 
-        final double? value =
-        double.tryParse(
-          parsed.value,
+  int _hourOf(String hour) => int.tryParse(hour.split(':').first) ?? 0;
+
+  List<SensorDailyReport> calculateDailyReport(WeatherReportModel model) {
+    final List<SensorDailyReport> result = [];
+
+    for (final datum in model.data) {
+      final List<double> values = [];
+
+      for (final entry in _getHours(datum).entries) {
+        if (!_canUseHour(date: datum.date, hour: entry.key)) continue;
+        if (entry.value.trim().isEmpty) continue;
+
+        final parsed = parseSensorHourData(
+          raw: entry.value,
+          hour: entry.key,
+          deviceSrNo: widget.deviceSrNo,
+          targetSensor: widget.sensorSrNo,
         );
+        if (parsed == null) continue;
 
-        if (value == null) {
-          continue;
-        }
-
-        validValues.add(value);
+        final double? v = double.tryParse(parsed.value);
+        if (v != null) values.add(v);
       }
 
-      // No valid hour.
-      if (validValues.isEmpty) {
-        result.add(
-          SensorDailyReport(
-            date: datum.date,
-            totalValue: 0,
-            minValue: 0,
-            maxValue: 0,
-            averageValue: 0,
-            validHours: 0,
-          ),
-        );
-
+      if (values.isEmpty) {
+        result.add(SensorDailyReport(
+          date: datum.date,
+          minValue: 0,
+          maxValue: 0,
+          averageValue: 0,
+          validHours: 0,
+        ));
         continue;
       }
 
-      // ========================================================
-      // TOTAL - INTERNAL ONLY
-      // ========================================================
+      final double total = values.fold<double>(0, (a, b) => a + b);
 
-      double total = 0;
-
-      for (final value in validValues) {
-        total += value;
-      }
-
-      // ========================================================
-      // VALID HOURS
-      // ========================================================
-
-      final int validHours =
-          validValues.length;
-
-
-      // ========================================================
-      // AVERAGE
-      //
-      // 24 valid hours -> total / 24
-      // 17 valid hours -> total / 17
-      // ========================================================
-
-      final double averageValue =
-      validHours > 0
-          ? total / validHours
-          : 0;
-
-      // ========================================================
-      // MIN
-      // ========================================================
-
-      final double minValue =
-      validValues.reduce(
-            (a, b) => a < b ? a : b,
-      );
-
-      // ========================================================
-      // MAX
-      // ========================================================
-
-      final double maxValue =
-      validValues.reduce(
-            (a, b) => a > b ? a : b,
-      );
-
-      result.add(
-        SensorDailyReport(
-          date: datum.date,
-          totalValue: total,
-          minValue: minValue,
-          maxValue: maxValue,
-          averageValue: averageValue,
-          validHours: validHours,
-        ),
-      );
+      result.add(SensorDailyReport(
+        date: datum.date,
+        minValue: values.reduce((a, b) => a < b ? a : b),
+        maxValue: values.reduce((a, b) => a > b ? a : b),
+        averageValue: total / values.length,
+        validHours: values.length,
+      ));
     }
 
-    result.sort(
-          (a, b) => a.date.compareTo(b.date),
-    );
-
+    result.sort((a, b) => a.date.compareTo(b.date));
     return result;
   }
 
-  // ============================================================
-  // ALL HOURS
-  // ============================================================
-
-  Map<String, String> _getHours(
-      Datum datum,
-      ) {
+  Map<String, String> _getHours(Datum datum) {
     return {
       "00:00": datum.the0000,
       "01:00": datum.the0100,
@@ -575,178 +261,97 @@ class _SensorHourlyReportPageState
     };
   }
 
-  // ============================================================
-  // HOUR VALIDATION
-  // ============================================================
-
-  bool _canUseHour({
-    required String date,
-    required String hour,
-  }) {
+  // Past dates -> all hours. Today -> only hours up to now. Future -> none.
+  bool _canUseHour({required String date, required String hour}) {
     final DateTime now = DateTime.now();
-
     DateTime reportDate;
 
     try {
-      reportDate =
-          DateFormat(
-            'yyyy-MM-dd',
-          ).parse(
-            date,
-          );
+      reportDate = DateFormat('yyyy-MM-dd').parse(date);
     } catch (_) {
       return true;
     }
 
-    final DateTime today =
-    _dateOnly(now);
+    final DateTime today = _dateOnly(now);
+    final DateTime day = _dateOnly(reportDate);
 
-    final DateTime currentDate =
-    _dateOnly(reportDate);
+    if (day.isBefore(today)) return true;
+    if (day.isAfter(today)) return false;
 
-    // Previous date -> all available hours allowed.
-    if (currentDate.isBefore(today)) {
-      return true;
-    }
-
-    // Future date -> reject.
-    if (currentDate.isAfter(today)) {
-      return false;
-    }
-
-    // Today -> only current hour and earlier.
-    final int reportHour =
-        int.tryParse(
-          hour.split(':').first,
-        ) ??
-            0;
-
-    return reportHour <= now.hour;
-  }
-
-  DateTime _dateOnly(
-      DateTime date,
-      ) {
-    return DateTime(
-      date.year,
-      date.month,
-      date.day,
-    );
+    return _hourOf(hour) <= now.hour;
   }
 
   // ============================================================
-  // CHANGE REPORT TYPE
+  // ACTIONS
   // ============================================================
 
-  Future<void> changeReportType(
-      ReportType type,
-      ) async {
-    if (selectedReportType == type) {
-      return;
-    }
-
-    setState(() {
-      selectedReportType = type;
-    });
-
+  Future<void> changeReportType(ReportType type) async {
+    if (selectedReportType == type) return;
+    setState(() => selectedReportType = type);
     await fetchReport();
   }
 
-  // ============================================================
-  // DATE PICKER
-  // ============================================================
-
   Future<void> selectDate() async {
-    final DateTime? picked =
-    await showDatePicker(
+    final DateTime? picked = await showDatePicker(
       context: context,
       initialDate: selectedDate,
       firstDate: DateTime(2020),
       lastDate: DateTime.now(),
+      builder: (context, child) {
+        return Theme(
+          data: Theme.of(context).copyWith(
+            colorScheme: Theme.of(context).colorScheme.copyWith(
+              primary: _kNavy,
+              onPrimary: Colors.white,
+              onSurface: _kInk,
+            ),
+          ),
+          child: child!,
+        );
+      },
     );
 
-    if (picked == null) {
-      return;
-    }
-
-    setState(() {
-      selectedDate = picked;
-    });
-
+    if (picked == null) return;
+    setState(() => selectedDate = picked);
     await fetchReport();
   }
 
-  // ============================================================
-  // HEADER DATE
-  // ============================================================
-
   String _getHeaderDate() {
-    switch (selectedReportType) {
-      case ReportType.today:
-        return DateFormat(
-          'dd MMM yyyy',
-        ).format(
-          selectedDate,
-        );
+    if (selectedReportType == ReportType.today) {
+      return DateFormat('dd MMM yyyy').format(selectedDate);
+    }
 
-      case ReportType.weekly:
-        DateTime endDate =
-        _dateOnly(selectedDate);
+    final DateTime end = _rangeEnd();
+    final int days = selectedReportType == ReportType.weekly ? 6 : 29;
+    final DateTime start = end.subtract(Duration(days: days));
 
-        final DateTime today =
-        _dateOnly(DateTime.now());
+    return '${DateFormat('dd MMM').format(start)} - '
+        '${DateFormat('dd MMM yyyy').format(end)}';
+  }
 
-        if (endDate.isAfter(today)) {
-          endDate = today;
-        }
-
-        final DateTime startDate =
-        endDate.subtract(
-          const Duration(days: 6),
-        );
-
-        return '${DateFormat('dd MMM').format(startDate)}'
-            ' - '
-            '${DateFormat('dd MMM yyyy').format(endDate)}';
-
-      case ReportType.monthly:
-        DateTime endDate =
-        _dateOnly(selectedDate);
-
-        final DateTime today =
-        _dateOnly(DateTime.now());
-
-        if (endDate.isAfter(today)) {
-          endDate = today;
-        }
-
-        final DateTime startDate =
-        endDate.subtract(
-          const Duration(days: 29),
-        );
-
-        return '${DateFormat('dd MMM').format(startDate)}'
-            ' - '
-            '${DateFormat('dd MMM yyyy').format(endDate)}';
+  String _formatDate(String value) {
+    try {
+      return DateFormat('dd MMM yyyy').format(DateFormat('yyyy-MM-dd').parse(value));
+    } catch (_) {
+      return value;
     }
   }
 
-
-  // Export all three periods regardless of the currently selected tab.
-  Future<WeatherReportModel> _fetchExportModel(DateTime from, DateTime to) async {
-    final response = await repository.getweatherReport({
-      'userId': widget.userId,
-      'controllerId': widget.controllerId,
-      'fromDate': DateFormat('yyyy-MM-dd').format(from),
-      'toDate': DateFormat('yyyy-MM-dd').format(to),
-    });
-    debugPrint('API Status Code: ${response.statusCode}');
-    debugPrint('API Response Body: ${response.body}');
-    if (response.statusCode != 200) {
-      throw Exception('Weather report request failed: ${response.statusCode}');
+  String _shortDate(String value) {
+    try {
+      return DateFormat('dd MMM').format(DateFormat('yyyy-MM-dd').parse(value));
+    } catch (_) {
+      return value;
     }
-    return weatherReportModelFromJson(response.body);
   }
+
+  void _showError(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  // ============================================================
+  // EXCEL EXPORT
+  // ============================================================
 
   CellValue _excelCell(String value) {
     final number = double.tryParse(value.trim());
@@ -776,15 +381,16 @@ class _SensorHourlyReportPageState
   Future<void> downloadWeatherExcel() async {
     if (isDownloading) return;
     setState(() => isDownloading = true);
+
     try {
       final now = DateTime.now();
-      final today = _dateOnly(now);
-      final chosen = _dateOnly(selectedDate);
-      final end = chosen.isAfter(today) ? today : chosen;
+      final end = _rangeEnd();
+
+      // Export all three periods regardless of the selected tab.
       final models = await Future.wait([
-        _fetchExportModel(end, end),
-        _fetchExportModel(end.subtract(const Duration(days: 6)), end),
-        _fetchExportModel(end.subtract(const Duration(days: 29)), end),
+        _fetchModel(end, end),
+        _fetchModel(end.subtract(const Duration(days: 6)), end),
+        _fetchModel(end.subtract(const Duration(days: 29)), end),
       ]);
 
       final workbook = Excel.createExcel();
@@ -797,27 +403,14 @@ class _SensorHourlyReportPageState
         TextCellValue('Avg (${widget.unit})'),
         TextCellValue('Status'),
       ]);
-      final hourly = <SensorHourReportGsm>[];
-      for (final datum in models[0].data) {
-        for (final entry in _getHours(datum).entries) {
-          if (!_canUseHour(date: datum.date, hour: entry.key)) continue;
-          if (entry.value.trim().isEmpty) continue;
-          final item = parseSensorHourData(
-            raw: entry.value,
-            hour: entry.key,
-            deviceSrNo: widget.deviceSrNo,
-            targetSensor: widget.sensorSrNo,
-          );
-          if (item != null) hourly.add(item);
-        }
-      }
-      hourly.sort((a, b) => a.hour.compareTo(b.hour));
-      for (final item in hourly) {
+
+      for (final item in _buildHourlyList(models[0], skipEmpty: true)) {
         final status = item.errorCode == '255'
             ? 'Normal'
             : item.errorCode.trim().isEmpty || item.errorCode == 'NA'
             ? 'NA'
             : 'ERR-${item.errorCode}';
+
         todaySheet.appendRow([
           TextCellValue(item.hour),
           _excelCell(item.value),
@@ -827,23 +420,29 @@ class _SensorHourlyReportPageState
           TextCellValue(status),
         ]);
       }
+
       _writeDailyExcelSheet(workbook['Weekly'], models[1]);
       _writeDailyExcelSheet(workbook['Monthly'], models[2]);
       if (workbook.sheets.containsKey('Sheet1')) workbook.delete('Sheet1');
+
       final encoded = workbook.encode();
       if (encoded == null) throw StateError('Excel encoding failed');
+
       final device = widget.deviceSrNo.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
       final timestamp = DateFormat('yyyy-MM-dd_HH:mm:ss').format(now);
       final fileName = 'Weather_Report_${device}_$timestamp.xlsx';
-      print('fileName:$fileName');
+
       final saveResult = await excelDownloader.saveWeatherExcel(
-        Uint8List.fromList(encoded), fileName,
+        Uint8List.fromList(encoded),
+        fileName,
       );
+
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         duration: const Duration(seconds: 8),
-        backgroundColor: Colors.green.shade700,
-        content: Text('${saveResult.message}\nFile: ${saveResult.fileName}\nLocation: ${saveResult.location}'),
+        backgroundColor: _kGreen,
+        content: Text(
+            '${saveResult.message}\nFile: ${saveResult.fileName}\nLocation: ${saveResult.location}'),
       ));
     } catch (error, stack) {
       debugPrint('Excel export error: $error\n$stack');
@@ -854,91 +453,554 @@ class _SensorHourlyReportPageState
   }
 
   // ============================================================
+  // STATS
+  // ============================================================
+
+  // returns [average, min, max, validCount, totalCount]
+  List<num?> _stats() {
+    if (selectedReportType == ReportType.today) {
+      final values = <double>[];
+      final mins = <double>[];
+      final maxs = <double>[];
+
+      for (final item in hourlyReport) {
+        final double? v = double.tryParse(item.value);
+        if (v == null) continue;
+        values.add(v);
+        mins.add(double.tryParse(item.minValue) ?? v);
+        maxs.add(double.tryParse(item.maxValue) ?? v);
+      }
+
+      final int total =
+      DateUtils.isSameDay(selectedDate, DateTime.now()) ? DateTime.now().hour + 1 : 24;
+
+      if (values.isEmpty) return [null, null, null, 0, total];
+
+      return [
+        values.fold<double>(0, (a, b) => a + b) / values.length,
+        mins.reduce((a, b) => a < b ? a : b),
+        maxs.reduce((a, b) => a > b ? a : b),
+        values.length,
+        total,
+      ];
+    }
+
+    final valid = dailyReport.where((d) => d.validHours > 0).toList();
+    final int total = selectedReportType == ReportType.weekly ? 7 : 30;
+
+    if (valid.isEmpty) return [null, null, null, 0, total];
+
+    return [
+      valid.fold<double>(0, (a, b) => a + b.averageValue) / valid.length,
+      valid.map((d) => d.minValue).reduce((a, b) => a < b ? a : b),
+      valid.map((d) => d.maxValue).reduce((a, b) => a > b ? a : b),
+      valid.length,
+      total,
+    ];
+  }
+
+  String _fmt(num? v) => v == null ? '--' : '${v.toStringAsFixed(2)} ${widget.unit}';
+
+  // ============================================================
   // BUILD
   // ============================================================
 
   @override
-  Widget build(
-      BuildContext context,
-      ) {
-    return Scaffold(
-      backgroundColor: Colors.white,
+  Widget build(BuildContext context) {
+    // Wide screen (web / tablet) -> side by side layout.
+    final bool wide = MediaQuery.of(context).size.width >= 800;
 
+    return Scaffold(
+      backgroundColor: _kBg,
       appBar: AppBar(
+        backgroundColor: _kHeader,
+        foregroundColor: Colors.white,
+        elevation: 0,
+        toolbarHeight: 56,
         title: Column(
-          crossAxisAlignment:
-          CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               '${widget.sensorName} Report',
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
             ),
             Text(
               _getHeaderDate(),
-              style: const TextStyle(
-                fontSize: 12,
-              ),
+              style: const TextStyle(fontSize: 11, color: Colors.white70),
             ),
           ],
         ),
-
         actions: [
           IconButton(
-            tooltip: 'Download Weather Report',
+            tooltip: 'Download Excel',
+            iconSize: 20,
             onPressed: isDownloading ? null : downloadWeatherExcel,
             icon: isDownloading
                 ? const SizedBox(
-              height: 20,
-              width: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
+              height: 16,
+              width: 16,
+              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
             )
-                : const Icon(Icons.file_download_outlined, color: Colors.white),
+                : const Icon(Icons.file_download_outlined),
           ),
           IconButton(
-            tooltip: isGraphView
-                ? 'Table View'
-                : 'Graph View',
-            icon: Icon(
-              isGraphView
-                  ? Icons.table_chart
-                  : Icons.show_chart,
-            ),
-            onPressed: () {
-              setState(() {
-                isGraphView =
-                !isGraphView;
-              });
-            },
+            tooltip: 'Table',
+            iconSize: 20,
+            color: showTable ? Colors.white : Colors.white54,
+            icon: const Icon(Icons.table_chart_outlined),
+            onPressed: () => setState(() => showTable = !showTable),
           ),
-
           IconButton(
-            icon: const Icon(
-              Icons.calendar_today,
-            ),
+            tooltip: 'Graph',
+            iconSize: 20,
+            color: showGraph ? Colors.white : Colors.white54,
+            icon: const Icon(Icons.show_chart),
+            onPressed: () => setState(() => showGraph = !showGraph),
+          ),
+          IconButton(
+            tooltip: 'Select Date',
+            iconSize: 20,
+            icon: const Icon(Icons.calendar_today_outlined),
             onPressed: selectDate,
           ),
-
-          const SizedBox(width: 8),
         ],
       ),
-
-      body: Column(
+      body: ListView(
+        padding: const EdgeInsets.all(12),
         children: [
-          _buildReportSelector(),
-
-          _buildDateCard(),
-
-          Expanded(
-            child: isLoading
-                ? const Center(
-              child:
-              CircularProgressIndicator(),
+          _topRow(wide),
+          const SizedBox(height: 10),
+          if (isLoading)
+            const SizedBox(
+              height: 300,
+              child: Center(child: CircularProgressIndicator(color: _kNavy)),
             )
-                : isGraphView
-                ? _buildGraph()
-                : selectedReportType ==
-                ReportType.today
-                ? _buildHourlyTable()
-                : _buildDailyTable(),
+          else ...[
+            _statCards(),
+            const SizedBox(height: 10),
+            if (showGraph) ...[
+              // Graph (left) + Summary box (right)
+              wide
+                  ? IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: _chartCard()),
+                    const SizedBox(width: 10),
+                    SizedBox(width: 260, child: _summaryCard(fill: true)),
+                  ],
+                ),
+              )
+                  : Column(
+                children: [
+                  _chartCard(),
+                  const SizedBox(height: 10),
+                  _summaryCard(),
+                ],
+              ),
+              const SizedBox(height: 10),
+            ],
+            if (showTable)
+              selectedReportType == ReportType.today
+                  ? _hourlyTable()
+                  : _dailyTable(),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // TOP WIDGETS
+  // ============================================================
+
+  // Row 1: Today / Weekly / Monthly  +  gap  +  date card
+  Widget _topRow(bool wide) {
+    final Widget tabs = Row(
+      children: [
+        _tab('Today', Icons.calendar_today_outlined, ReportType.today),
+        const SizedBox(width: 6),
+        _tab('Weekly', Icons.bar_chart, ReportType.weekly),
+        const SizedBox(width: 6),
+        _tab('Monthly', Icons.calendar_month_outlined, ReportType.monthly),
+      ],
+    );
+
+    if (wide) {
+      return Row(
+        children: [
+          // tabs ~55% | gap ~19% | date card ~26%
+          Expanded(flex: 55, child: tabs),
+          const Spacer(flex: 19),
+          Expanded(flex: 26, child: _dateCard()),
+        ],
+      );
+    }
+
+    return Column(
+      children: [
+        tabs,
+        const SizedBox(height: 8),
+        _dateCard(),
+      ],
+    );
+  }
+
+  Widget _iconCircle(IconData icon, double size) {
+    return Container(
+      height: size,
+      width: size,
+      decoration: const BoxDecoration(shape: BoxShape.circle, color: _kChip),
+      child: Icon(icon, size: size * 0.55, color: _kNavy),
+    );
+  }
+
+  Widget _tab(String title, IconData icon, ReportType type) {
+    final bool selected = selectedReportType == type;
+
+    return Expanded(
+      child: ElevatedButton(
+        onPressed: () => changeReportType(type),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: selected ? _kNavy : Colors.white,
+          foregroundColor: selected ? Colors.white : _kInk,
+          elevation: 0,
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+            side: BorderSide(color: selected ? _kNavy : _kBorder),
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 14),
+            const SizedBox(width: 4),
+            Text(
+              title,
+              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _dateCard() {
+    return InkWell(
+      onTap: selectDate,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: _boxDecoration(),
+        child: Row(
+          children: [
+            const Icon(Icons.calendar_month, size: 16, color: _kNavy),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                _getHeaderDate(),
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: _kInk,
+                ),
+              ),
+            ),
+            const Icon(Icons.arrow_drop_down, size: 20, color: _kMuted),
+          ],
+        ),
+      ),
+    );
+  }
+
+  BoxDecoration _boxDecoration() {
+    return BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(10),
+      border: painting.Border.all(color: _kBorder),
+    );
+  }
+
+  // ============================================================
+  // STAT CARDS (Average / Min / Max)
+  // ============================================================
+
+  Widget _statCards() {
+    final s = _stats();
+
+    return Row(
+      children: [
+        _statCard('Average', _fmt(s[0]), Icons.thermostat),
+        const SizedBox(width: 8),
+        _statCard('Minimum', _fmt(s[1]), Icons.arrow_downward),
+        const SizedBox(width: 8),
+        _statCard('Maximum', _fmt(s[2]), Icons.arrow_upward),
+      ],
+    );
+  }
+
+  Widget _statCard(String label, String value, IconData icon) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: _boxDecoration(),
+        child: Row(
+          children: [
+            _iconCircle(icon, 30),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: const TextStyle(fontSize: 10, color: _kMuted)),
+                  const SizedBox(height: 2),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      value,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: _kInk,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ============================================================
+  // CHART
+  // ============================================================
+
+  Widget _chartCard() {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: _boxDecoration(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              _iconCircle(Icons.thermostat, 28),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.sensorName,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: _kInk,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      selectedReportType == ReportType.today
+                          ? DateFormat('dd MMM yyyy').format(selectedDate)
+                          : selectedReportType == ReportType.weekly
+                          ? 'Weekly Average Trend'
+                          : 'Monthly Average Trend',
+                      style: const TextStyle(fontSize: 11, color: _kMuted),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: _kChip,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Text(
+                  widget.unit,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: _kNavy,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SizedBox(height: 230, child: _buildChart()),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildChart() {
+    final bool isToday = selectedReportType == ReportType.today;
+    final bool weekly = selectedReportType == ReportType.weekly;
+
+    final List<FlSpot> spots = [];
+    final Map<int, String> tips = {}; // x -> tooltip text
+
+    if (isToday) {
+      for (final item in hourlyReport) {
+        final double? v = double.tryParse(item.value);
+        if (v == null) continue;
+
+        final int hour = _hourOf(item.hour);
+        final String? ts = item.timeStamp;
+
+        spots.add(FlSpot(hour.toDouble(), v));
+        tips.putIfAbsent(hour, () => (ts != null && ts.isNotEmpty) ? ts : '${item.hour}:00');
+      }
+    } else {
+      for (int i = 0; i < dailyReport.length; i++) {
+        final d = dailyReport[i];
+        if (d.validHours == 0) continue;
+
+        spots.add(FlSpot(i.toDouble(), d.averageValue));
+        tips[i] = _formatDate(d.date);
+      }
+    }
+
+    if (spots.isEmpty) {
+      return const Center(
+        child: Text(
+          'No graph data available',
+          style: TextStyle(fontSize: 12, color: _kMuted),
+        ),
+      );
+    }
+
+    // X range
+    double maxX;
+    if (isToday) {
+      maxX = DateUtils.isSameDay(selectedDate, DateTime.now())
+          ? DateTime.now().hour.toDouble()
+          : 23;
+    } else {
+      maxX = (dailyReport.length - 1).toDouble();
+    }
+    if (maxX < 1) maxX = 1;
+
+    // Y range
+    final double minV = spots.map((s) => s.y).reduce((a, b) => a < b ? a : b);
+    final double maxV = spots.map((s) => s.y).reduce((a, b) => a > b ? a : b);
+
+    double range = maxV - minV;
+    if (range == 0) range = maxV.abs() * 0.2;
+    if (range == 0) range = 10;
+
+    double minY = minV - range * 0.2;
+    if (minV >= 0 && minY < 0) minY = 0;
+    final double maxY = maxV + range * 0.2;
+
+    // X axis label
+    String xLabel(int x) {
+      if (isToday) {
+        if (x < 0 || x > maxX) return '';
+        if (x % 3 != 0 && x != maxX.toInt()) return '';
+        return '${x.toString().padLeft(2, '0')}:00';
+      }
+      if (x < 0 || x >= dailyReport.length) return '';
+      if (!weekly && x % 5 != 0 && x != dailyReport.length - 1) return '';
+      return _shortDate(dailyReport[x].date);
+    }
+
+    const TextStyle axisStyle = TextStyle(fontSize: 9, color: _kMuted);
+
+    return LineChart(
+      LineChartData(
+        minX: 0,
+        maxX: maxX,
+        minY: minY,
+        maxY: maxY,
+        gridData: FlGridData(
+          drawVerticalLine: false,
+          getDrawingHorizontalLine: (_) =>
+          const FlLine(color: Color(0xFFE4EAF0), strokeWidth: 1),
+        ),
+        borderData: FlBorderData(
+          show: true,
+          border: const painting.Border(
+            left: BorderSide(color: _kBorder),
+            bottom: BorderSide(color: _kBorder),
+          ),
+        ),
+        titlesData: FlTitlesData(
+          rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+          topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+          leftTitles: AxisTitles(
+            axisNameWidget: Text(widget.unit, style: axisStyle),
+            sideTitles: SideTitles(
+              showTitles: true,
+              reservedSize: 50,
+              getTitlesWidget: (value, meta) =>
+                  Text(value.toStringAsFixed(1), style: axisStyle),
+            ),
+          ),
+          bottomTitles: AxisTitles(
+            axisNameWidget: Text(isToday ? 'Hour' : 'Date', style: axisStyle),
+            sideTitles: SideTitles(
+              showTitles: true,
+              reservedSize: isToday ? 35 : 45,
+              interval: 1,
+              getTitlesWidget: (value, meta) {
+                if (value != value.toInt()) return const SizedBox.shrink();
+                final String label = xLabel(value.toInt());
+                if (label.isEmpty) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(label, style: axisStyle),
+                );
+              },
+            ),
+          ),
+        ),
+        lineTouchData: LineTouchData(
+          touchTooltipData: LineTouchTooltipData(
+            getTooltipColor: (_) => _kHeader,
+            fitInsideHorizontally: true,
+            fitInsideVertically: true,
+            getTooltipItems: (touchedSpots) {
+              return touchedSpots.map((spot) {
+                final String head = tips[spot.x.round()] ?? '';
+                final String value = '${spot.y.toStringAsFixed(2)} ${widget.unit}';
+
+                return LineTooltipItem(
+                  isToday ? '$head\n$value' : '$head\nAvg: $value\n',
+                  const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                );
+              }).toList();
+            },
+          ),
+        ),
+        lineBarsData: [
+          LineChartBarData(
+            spots: spots,
+            isCurved: true,
+            barWidth: 2,
+            color: _kLine,
+            dotData: FlDotData(
+              getDotPainter: (spot, percent, bar, index) => FlDotCirclePainter(
+                radius: 3,
+                color: _kLine,
+                strokeWidth: 1,
+                strokeColor: Colors.white,
+              ),
+            ),
+            belowBarData: BarAreaData(
+              show: true,
+              color: _kLine.withValues(alpha: 0.15),
+            ),
           ),
         ],
       ),
@@ -946,42 +1008,91 @@ class _SensorHourlyReportPageState
   }
 
   // ============================================================
-  // TODAY / WEEKLY / MONTHLY BUTTONS
+  // SUMMARY
   // ============================================================
 
-  Widget _buildReportSelector() {
-    return Padding(
-      padding:
-      const EdgeInsets.fromLTRB(
-        12,
-        12,
-        12,
-        4,
+  // fill = true -> box takes the same height as the graph box (side by side).
+  Widget _summaryCard({bool fill = false}) {
+    final s = _stats();
+    final bool isToday = selectedReportType == ReportType.today;
+
+    final String title = isToday
+        ? 'Daily Summary'
+        : selectedReportType == ReportType.weekly
+        ? 'Weekly Summary'
+        : 'Monthly Summary';
+
+    final List<Widget> rows = [
+      _summaryRow(Icons.calendar_month_outlined, 'Period', _getHeaderDate()),
+      _summaryRow(Icons.schedule, 'Average', _fmt(s[0])),
+      _summaryRow(Icons.arrow_downward, 'Minimum', _fmt(s[1])),
+      _summaryRow(Icons.arrow_upward, 'Maximum', _fmt(s[2])),
+      _summaryRow(
+        Icons.monitor_heart_outlined,
+        isToday ? 'Valid Hours' : 'Valid Days',
+        '${s[3]} / ${s[4]}',
+        last: true,
+      ),
+    ];
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: _boxDecoration(),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              _iconCircle(Icons.bar_chart, 28),
+              const SizedBox(width: 8),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: _kInk,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (fill)
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: rows,
+              ),
+            )
+          else
+            ...rows,
+        ],
+      ),
+    );
+  }
+
+  Widget _summaryRow(IconData icon, String label, String value, {bool last = false}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      decoration: BoxDecoration(
+        border: last
+            ? null
+            : const painting.Border(bottom: BorderSide(color: _kBorder)),
       ),
       child: Row(
         children: [
-          Expanded(
-            child: _reportButton(
-              'Today',
-              ReportType.today,
-            ),
-          ),
-
+          _iconCircle(icon, 22),
           const SizedBox(width: 8),
-
+          Text(label, style: const TextStyle(fontSize: 11, color: _kMuted)),
+          const SizedBox(width: 6),
           Expanded(
-            child: _reportButton(
-              'Weekly',
-              ReportType.weekly,
-            ),
-          ),
-
-          const SizedBox(width: 8),
-
-          Expanded(
-            child: _reportButton(
-              'Monthly',
-              ReportType.monthly,
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: _kInk,
+              ),
             ),
           ),
         ],
@@ -989,1344 +1100,131 @@ class _SensorHourlyReportPageState
     );
   }
 
-  Widget _reportButton(
-      String title,
-      ReportType type,
-      ) {
-    final bool selected =
-        selectedReportType == type;
-
-    return ElevatedButton(
-      onPressed: () {
-        changeReportType(type);
-      },
-      style: ElevatedButton.styleFrom(
-        backgroundColor: selected
-            ? Colors.teal
-            : Colors.grey.shade100,
-        foregroundColor: selected
-            ? Colors.white
-            : Colors.black87,
-        elevation: selected ? 2 : 0,
-        shape: RoundedRectangleBorder(
-          borderRadius:
-          BorderRadius.circular(8),
-          side: BorderSide(
-            color: selected
-                ? Colors.teal
-                : Colors.grey.shade300,
-          ),
-        ),
-      ),
-      child: Text(title),
-    );
-  }
-
   // ============================================================
-  // DATE CARD
+  // TABLES
   // ============================================================
 
-  Widget _buildDateCard() {
-    return Padding(
-      padding:
-      const EdgeInsets.symmetric(
-        horizontal: 12,
-        vertical: 6,
-      ),
-      child: InkWell(
-        onTap: selectDate,
-        borderRadius:
-        BorderRadius.circular(8),
-        child: Container(
-          width: double.infinity,
-          padding:
-          const EdgeInsets.symmetric(
-            horizontal: 14,
-            vertical: 12,
+  Widget _tableCard(List<MapEntry<IconData, String>> headers, List<DataRow> rows) {
+    return Container(
+      width: double.infinity,
+      decoration: _boxDecoration(),
+      clipBehavior: Clip.antiAlias,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minWidth: MediaQuery.of(context).size.width - 24,
           ),
-          decoration: BoxDecoration(
-            borderRadius:
-            BorderRadius.circular(8),
-            border: painting.Border.all(
-              color:
-              Colors.grey.shade300,
+          child: DataTable(
+            columnSpacing: 24,
+            headingRowHeight: 36,
+            dataRowMinHeight: 32,
+            dataRowMaxHeight: 32,
+            headingRowColor: WidgetStateProperty.all(_kNavy),
+            headingTextStyle: const TextStyle(
+              color: Colors.white,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
             ),
-          ),
-          child: Row(
-            children: [
-              const Icon(
-                Icons.calendar_month,
-                size: 20,
-                color: Colors.teal,
-              ),
-
-              const SizedBox(width: 10),
-
-              Expanded(
-                child: Text(
-                  _getHeaderDate(),
-                  style:
-                  const TextStyle(
-                    fontWeight:
-                    FontWeight.w600,
-                  ),
-                ),
-              ),
-
-              const Icon(
-                Icons.arrow_drop_down,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ============================================================
-  // GRAPH
-  // ============================================================
-
-  Widget _buildGraph() {
-    if (selectedReportType ==
-        ReportType.today) {
-      return _buildTodayLineGraph();
-    }
-
-    return _buildDailyLineGraph();
-  }
-
-  // ============================================================
-  // TODAY LINE GRAPH
-  // ============================================================
-
-  Widget _buildTodayLineGraph() {
-    final List<SensorHourReportGsm> valid =
-    hourlyReport.where(
-          (item) {
-        if (item.value == 'NA' ||
-            item.value.trim().isEmpty) {
-          return false;
-        }
-
-        return double.tryParse(
-          item.value,
-        ) !=
-            null;
-      },
-    ).toList();
-
-    valid.sort((a, b) {
-      final int aHour =
-          int.tryParse(
-            a.hour.split(':').first,
-          ) ??
-              0;
-
-      final int bHour =
-          int.tryParse(
-            b.hour.split(':').first,
-          ) ??
-              0;
-
-      return aHour.compareTo(bHour);
-    });
-
-    final List<FlSpot> spots = [];
-
-    for (final item in valid) {
-      final int hour =
-          int.tryParse(
-            item.hour.split(':').first,
-          ) ??
-              0;
-
-      final double? value =
-      double.tryParse(
-        item.value,
-      );
-
-      if (value == null) {
-        continue;
-      }
-
-      spots.add(
-        FlSpot(
-          hour.toDouble(),
-          value,
-        ),
-      );
-    }
-
-    if (spots.isEmpty) {
-      return const Center(
-        child: Text(
-          'No graph data available',
-        ),
-      );
-    }
-
-    final List<double> values =
-    spots.map(
-          (spot) => spot.y,
-    ).toList();
-
-    final double actualMin =
-    values.reduce(
-          (a, b) => a < b ? a : b,
-    );
-
-    final double actualMax =
-    values.reduce(
-          (a, b) => a > b ? a : b,
-    );
-
-    final Map<String, double> limits =
-    _calculateYLimits(
-      actualMin,
-      actualMax,
-    );
-
-    double maxX = 23;
-
-    if (DateUtils.isSameDay(
-      selectedDate,
-      DateTime.now(),
-    )) {
-      maxX =
-          DateTime.now().hour.toDouble();
-    }
-
-    return _graphCard(
-      title: widget.sensorName,
-      subTitle: DateFormat(
-        'dd MMM yyyy',
-      ).format(
-        selectedDate,
-      ),
-      child: LineChart(
-        LineChartData(
-          minX: 0,
-          maxX: maxX,
-          minY: limits['min']!,
-          maxY: limits['max']!,
-
-          gridData: const FlGridData(
-            show: true,
-            drawVerticalLine: false,
-          ),
-
-          borderData:
-          _graphBorder(),
-
-          titlesData:
-          FlTitlesData(
-            rightTitles:
-            const AxisTitles(
-              sideTitles:
-              SideTitles(
-                showTitles: false,
-              ),
-            ),
-
-            topTitles:
-            const AxisTitles(
-              sideTitles:
-              SideTitles(
-                showTitles: false,
-              ),
-            ),
-
-            leftTitles:
-            AxisTitles(
-              axisNameWidget:
-              Text(
-                widget.unit,
-              ),
-
-              sideTitles:
-              SideTitles(
-                showTitles: true,
-                reservedSize: 50,
-
-                getTitlesWidget:
-                    (
-                    value,
-                    meta,
-                    ) {
-                  return Text(
-                    value.toStringAsFixed(
-                      1,
-                    ),
-                    style:
-                    const TextStyle(
-                      fontSize: 10,
-                    ),
-                  );
-                },
-              ),
-            ),
-
-            bottomTitles:
-            AxisTitles(
-              axisNameWidget:
-              const Text(
-                'Hour',
-              ),
-
-              sideTitles:
-              SideTitles(
-                showTitles: true,
-                reservedSize: 35,
-                interval: 1,
-
-                getTitlesWidget:
-                    (
-                    value,
-                    meta,
-                    ) {
-                  if (value !=
-                      value.toInt()) {
-                    return const SizedBox
-                        .shrink();
-                  }
-
-                  final int hour =
-                  value.toInt();
-
-                  if (hour < 0 ||
-                      hour > maxX) {
-                    return const SizedBox
-                        .shrink();
-                  }
-
-                  if (hour % 3 != 0 &&
-                      hour !=
-                          maxX.toInt()) {
-                    return const SizedBox
-                        .shrink();
-                  }
-
-                  return Padding(
-                    padding:
-                    const EdgeInsets.only(
-                      top: 8,
-                    ),
-                    child: Text(
-                      '${hour.toString().padLeft(2, '0')}:00',
-                      style:
-                      const TextStyle(
-                        fontSize: 10,
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ),
-
-          lineTouchData:
-          LineTouchData(
-            touchTooltipData:
-            LineTouchTooltipData(
-              fitInsideHorizontally: true,
-              fitInsideVertically: true,
-              getTooltipItems:
-                  (
-                  touchedSpots,
-                  ) {
-                return touchedSpots
-                    .map(
-                      (spot) {
-                    final int spotHourInt =
-                    spot.x
-                        .toInt();
-                    final String hour =
-                    spotHourInt
-                        .toString()
-                        .padLeft(
-                      2,
-                      '0',
-                    );
-
-                    final matchedReport =
-                    valid.firstWhere(
-                          (item) =>
-                      (int.tryParse(
-                          item.hour
-                              .split(
-                            ':',
-                          )
-                              .first) ??
-                          -1) ==
-                          spotHourInt,
-                      orElse: () =>
-                      valid.first,
-                    );
-
-                    final String? ts =
-                        matchedReport.timeStamp;
-                    final String tooltipText =
-                    (ts != null &&
-                        ts.isNotEmpty)
-                        ? '$ts\n${spot.y.toStringAsFixed(2)} ${widget.unit}'
-                        : '$hour:00:00\n${spot.y.toStringAsFixed(2)} ${widget.unit}';
-
-                    return LineTooltipItem(
-                      tooltipText,
-                      const TextStyle(
-                        color:
-                        Colors.white,
-                        fontWeight:
-                        FontWeight.bold,
-                      ),
-                    );
-                  },
-                ).toList();
-              },
-            ),
-          ),
-
-          lineBarsData: [
-            LineChartBarData(
-              spots: spots,
-              isCurved: true,
-              barWidth: 3,
-              color: Colors.teal,
-              isStrokeCapRound: true,
-
-              dotData: FlDotData(
-                show: true,
-                getDotPainter:
-                    (
-                    spot,
-                    percent,
-                    barData,
-                    index,
-                    ) {
-                  return FlDotCirclePainter(
-                    radius: 4,
-                    color: Colors.teal,
-                    strokeWidth: 2,
-                    strokeColor:
-                    Colors.white,
-                  );
-                },
-              ),
-
-              belowBarData:
-              BarAreaData(
-                show: true,
-                gradient:
-                LinearGradient(
-                  colors: [
-                    Colors.teal
-                        .withValues(
-                      alpha: 0.25,
-                    ),
-                    Colors.teal
-                        .withValues(
-                      alpha: 0.02,
-                    ),
+            dataTextStyle: const TextStyle(color: _kInk, fontSize: 11),
+            columns: headers.map((h) {
+              return DataColumn(
+                label: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(h.key, size: 13, color: Colors.white),
+                    const SizedBox(width: 4),
+                    Text(h.value),
                   ],
-                  begin:
-                  Alignment.topCenter,
-                  end:
-                  Alignment.bottomCenter,
                 ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ============================================================
-  // WEEKLY / MONTHLY LINE GRAPH
-  // ============================================================
-
-  Widget _buildDailyLineGraph() {
-    if (dailyReport.isEmpty) {
-      return const Center(
-        child: Text(
-          'No graph data available',
-        ),
-      );
-    }
-
-    final List<SensorDailyReport> sorted =
-    List<SensorDailyReport>.from(
-      dailyReport,
-    );
-
-    sorted.sort(
-          (a, b) =>
-          a.date.compareTo(b.date),
-    );
-
-    final List<FlSpot> spots = [];
-
-    for (int i = 0;
-    i < sorted.length;
-    i++) {
-      final SensorDailyReport item =
-      sorted[i];
-
-      if (item.validHours == 0) {
-        continue;
-      }
-
-      spots.add(
-        FlSpot(
-          i.toDouble(),
-          item.averageValue,
-        ),
-      );
-    }
-
-    if (spots.isEmpty) {
-      return const Center(
-        child: Text(
-          'No valid sensor data',
-        ),
-      );
-    }
-
-    final List<double> values =
-    spots.map(
-          (spot) => spot.y,
-    ).toList();
-
-    final double actualMin =
-    values.reduce(
-          (a, b) => a < b ? a : b,
-    );
-
-    final double actualMax =
-    values.reduce(
-          (a, b) => a > b ? a : b,
-    );
-
-    final Map<String, double> limits =
-    _calculateYLimits(
-      actualMin,
-      actualMax,
-    );
-
-    final bool weekly =
-        selectedReportType ==
-            ReportType.weekly;
-
-    return _graphCard(
-      title: widget.sensorName,
-
-      subTitle: weekly
-          ? 'Weekly Average Trend'
-          : 'Monthly Average Trend',
-
-      child: LineChart(
-        LineChartData(
-          minX: 0,
-          maxX:
-          (sorted.length - 1)
-              .toDouble(),
-
-          minY: limits['min']!,
-          maxY: limits['max']!,
-
-          gridData: const FlGridData(
-            show: true,
-            drawVerticalLine: false,
-          ),
-
-          borderData:
-          _graphBorder(),
-
-          titlesData:
-          FlTitlesData(
-            rightTitles:
-            const AxisTitles(
-              sideTitles:
-              SideTitles(
-                showTitles: false,
-              ),
-            ),
-
-            topTitles:
-            const AxisTitles(
-              sideTitles:
-              SideTitles(
-                showTitles: false,
-              ),
-            ),
-
-            leftTitles:
-            AxisTitles(
-              axisNameWidget:
-              Text(
-                widget.unit,
-              ),
-
-              sideTitles:
-              SideTitles(
-                showTitles: true,
-                reservedSize: 50,
-
-                getTitlesWidget:
-                    (
-                    value,
-                    meta,
-                    ) {
-                  return Text(
-                    value.toStringAsFixed(
-                      1,
-                    ),
-                    style:
-                    const TextStyle(
-                      fontSize: 10,
-                    ),
-                  );
-                },
-              ),
-            ),
-
-            bottomTitles:
-            AxisTitles(
-              axisNameWidget:
-              const Text(
-                'Date',
-              ),
-
-              sideTitles:
-              SideTitles(
-                showTitles: true,
-                reservedSize: 45,
-                interval: 1,
-
-                getTitlesWidget:
-                    (
-                    value,
-                    meta,
-                    ) {
-                  if (value !=
-                      value.toInt()) {
-                    return const SizedBox
-                        .shrink();
-                  }
-
-                  final int index =
-                  value.toInt();
-
-                  if (index < 0 ||
-                      index >=
-                          sorted.length) {
-                    return const SizedBox
-                        .shrink();
-                  }
-
-                  // Weekly -> show every date.
-                  //
-                  // Monthly -> show every 5th date
-                  // + last date.
-                  if (!weekly &&
-                      index % 5 != 0 &&
-                      index !=
-                          sorted.length -
-                              1) {
-                    return const SizedBox
-                        .shrink();
-                  }
-
-                  String label =
-                      sorted[index].date;
-
-                  try {
-                    final DateTime date =
-                    DateFormat(
-                      'yyyy-MM-dd',
-                    ).parse(
-                      sorted[index].date,
-                    );
-
-                    label =
-                        DateFormat(
-                          'dd MMM',
-                        ).format(
-                          date,
-                        );
-                  } catch (_) {}
-
-                  return Padding(
-                    padding:
-                    const EdgeInsets.only(
-                      top: 8,
-                    ),
-                    child: Text(
-                      label,
-                      style:
-                      const TextStyle(
-                        fontSize: 9,
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ),
-
-          lineTouchData:
-          LineTouchData(
-            enabled: true,
-
-            touchTooltipData:
-            LineTouchTooltipData(
-              fitInsideHorizontally: true,
-              fitInsideVertically: true,
-              getTooltipItems:
-                  (
-                  touchedSpots,
-                  ) {
-                return touchedSpots
-                    .map(
-                      (spot) {
-                    final int index =
-                    spot.x.round();
-
-                    if (index < 0 ||
-                        index >=
-                            sorted.length) {
-                      return null;
-                    }
-
-                    final SensorDailyReport
-                    item =
-                    sorted[index];
-
-                    // TOTAL REMOVED
-                    return LineTooltipItem(
-                      '${_formatDate(item.date)}\n'
-                          'Avg: ${item.averageValue.toStringAsFixed(2)} ${widget.unit}\n',
-                      // 'Min: ${item.minValue.toStringAsFixed(2)} ${widget.unit}\n'
-                      // 'Max: ${item.maxValue.toStringAsFixed(2)} ${widget.unit}',
-                      const TextStyle(
-                        color:
-                        Colors.white,
-                        fontWeight:
-                        FontWeight.w600,
-                      ),
-                    );
-                  },
-                ).toList();
-              },
-            ),
-          ),
-
-          lineBarsData: [
-            LineChartBarData(
-              spots: spots,
-              isCurved: true,
-              color: Colors.teal,
-              barWidth: 3,
-              isStrokeCapRound: true,
-
-              dotData: FlDotData(
-                show: true,
-
-                getDotPainter:
-                    (
-                    spot,
-                    percent,
-                    barData,
-                    index,
-                    ) {
-                  return FlDotCirclePainter(
-                    radius: 4,
-                    color: Colors.teal,
-                    strokeWidth: 2,
-                    strokeColor:
-                    Colors.white,
-                  );
-                },
-              ),
-
-              belowBarData:
-              BarAreaData(
-                show: true,
-
-                gradient:
-                LinearGradient(
-                  colors: [
-                    Colors.teal
-                        .withValues(
-                      alpha: 0.25,
-                    ),
-                    Colors.teal
-                        .withValues(
-                      alpha: 0.02,
-                    ),
-                  ],
-                  begin:
-                  Alignment.topCenter,
-                  end:
-                  Alignment.bottomCenter,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ============================================================
-  // GRAPH CARD
-  // ============================================================
-
-  Widget _graphCard({
-    required String title,
-    required String subTitle,
-    required Widget child,
-  }) {
-    return Padding(
-      padding:
-      const EdgeInsets.all(12),
-      child: Card(
-        elevation: 2,
-
-        shape:
-        RoundedRectangleBorder(
-          borderRadius:
-          BorderRadius.circular(12),
-        ),
-
-        child: Padding(
-          padding:
-          const EdgeInsets.all(16),
-
-          child: Column(
-            crossAxisAlignment:
-            CrossAxisAlignment.start,
-
-            children: [
-              Row(
-                mainAxisAlignment:
-                MainAxisAlignment
-                    .spaceBetween,
-
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment:
-                      CrossAxisAlignment
-                          .start,
-                      children: [
-                        Text(
-                          title,
-                          style:
-                          const TextStyle(
-                            fontSize: 18,
-                            fontWeight:
-                            FontWeight.bold,
-                          ),
-                        ),
-
-                        const SizedBox(
-                          height: 2,
-                        ),
-
-                        Text(
-                          subTitle,
-                          style:
-                          const TextStyle(
-                            color:
-                            Colors.grey,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  Container(
-                    padding:
-                    const EdgeInsets
-                        .symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration:
-                    BoxDecoration(
-                      color: Colors
-                          .teal.shade50,
-                      borderRadius:
-                      BorderRadius.circular(
-                        16,
-                      ),
-                    ),
-                    child: Text(
-                      widget.unit,
-                      style:
-                      const TextStyle(
-                        color:
-                        Colors.teal,
-                        fontWeight:
-                        FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-
-              const SizedBox(
-                height: 20,
-              ),
-
-              Expanded(
-                child: child,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ============================================================
-  // GRAPH BORDER
-  // ============================================================
-
-  FlBorderData _graphBorder() {
-    return FlBorderData(
-      show: true,
-
-      border: painting.Border(
-        left: BorderSide(
-          color:
-          Colors.grey.shade300,
-        ),
-
-        bottom: BorderSide(
-          color:
-          Colors.grey.shade300,
-        ),
-
-        top: BorderSide.none,
-        right: BorderSide.none,
-      ),
-    );
-  }
-
-  // ============================================================
-  // Y LIMITS
-  // ============================================================
-
-  Map<String, double> _calculateYLimits(
-      double minValue,
-      double maxValue,
-      ) {
-    double range =
-        maxValue - minValue;
-
-    if (range == 0) {
-      if (maxValue == 0) {
-        range = 10;
-      } else {
-        range =
-            maxValue.abs() * 0.2;
-
-        if (range == 0) {
-          range = 10;
-        }
-      }
-    }
-
-    double minY =
-        minValue - (range * 0.2);
-
-    double maxY =
-        maxValue + (range * 0.2);
-
-    if (minValue >= 0 &&
-        minY < 0) {
-      minY = 0;
-    }
-
-    return {
-      'min': minY,
-      'max': maxY,
-    };
-  }
-
-  // ============================================================
-  // TODAY TABLE
-  // ============================================================
-
-  Widget _buildHourlyTable() {
-    if (hourlyReport.isEmpty) {
-      return const Center(
-        child: Text(
-          'No hourly data available',
-        ),
-      );
-    }
-
-    return Padding(
-      padding:
-      const EdgeInsets.all(12),
-
-      child: Card(
-        elevation: 2,
-
-        shape:
-        RoundedRectangleBorder(
-          borderRadius:
-          BorderRadius.circular(12),
-        ),
-
-        clipBehavior:
-        Clip.antiAlias,
-
-        child: DataTable2(
-          columnSpacing: 12,
-          horizontalMargin: 12,
-          minWidth: 700,
-          headingRowHeight: 50,
-
-          headingRowColor:
-          WidgetStateProperty.all(
-            Colors.teal,
-          ),
-
-          columns: const [
-            DataColumn2(
-              label:
-              _TableHeader('Hour'),
-              fixedWidth: 80,
-            ),
-
-            DataColumn2(
-              label:
-              _TableHeader('Value'),
-            ),
-
-            DataColumn2(
-              label:
-              _TableHeader('Min'),
-            ),
-
-            DataColumn2(
-              label:
-              _TableHeader('Max'),
-            ),
-
-            DataColumn2(
-              label:
-              _TableHeader('Avg'),
-            ),
-
-            DataColumn2(
-              label:
-              _TableHeader('Status'),
-            ),
-          ],
-
-          rows: hourlyReport.map(
-                (item) {
-              return DataRow(
-                cells: [
-                  DataCell(
-                    Text(
-                      item.hour,
-                      style:
-                      const TextStyle(
-                        fontWeight:
-                        FontWeight.w600,
-                      ),
-                    ),
-                  ),
-
-                  DataCell(
-                    Text(
-                      item.value == 'NA'
-                          ? 'NA'
-                          : '${item.value} ${widget.unit}',
-                    ),
-                  ),
-
-                  DataCell(
-                    Text(
-                      item.minValue == 'NA'
-                          ? 'NA'
-                          : '${item.minValue} ${widget.unit}',
-                    ),
-                  ),
-
-                  DataCell(
-                    Text(
-                      item.maxValue == 'NA'
-                          ? 'NA'
-                          : '${item.maxValue} ${widget.unit}',
-                    ),
-                  ),
-
-                  DataCell(
-                    Text(
-                      item.averageValue ==
-                          'NA'
-                          ? 'NA'
-                          : '${item.averageValue} ${widget.unit}',
-                    ),
-                  ),
-
-                  DataCell(
-                    _statusWidget(
-                      item.errorCode,
-                    ),
-                  ),
-                ],
               );
-            },
-          ).toList(),
-        ),
-      ),
-    );
-  }
-
-  // ============================================================
-  // WEEKLY / MONTHLY TABLE
-  //
-  // TOTAL REMOVED
-  // ============================================================
-
-  Widget _buildDailyTable() {
-    if (dailyReport.isEmpty) {
-      return const Center(
-        child: Text(
-          'No report data available',
-        ),
-      );
-    }
-
-    return Padding(
-      padding:
-      const EdgeInsets.all(12),
-
-      child: Card(
-        elevation: 2,
-
-        shape:
-        RoundedRectangleBorder(
-          borderRadius:
-          BorderRadius.circular(12),
-        ),
-
-        clipBehavior:
-        Clip.antiAlias,
-
-        child: DataTable2(
-          columnSpacing: 12,
-          horizontalMargin: 12,
-          minWidth: 700,
-          headingRowHeight: 50,
-
-          headingRowColor:
-          WidgetStateProperty.all(
-            Colors.teal,
+            }).toList(),
+            rows: rows,
           ),
-
-          columns: const [
-            DataColumn2(
-              label:
-              _TableHeader('Date'),
-              size: ColumnSize.L,
-            ),
-
-
-
-            DataColumn2(
-              label:
-              _TableHeader('Average'),
-            ),
-
-            DataColumn2(
-              label:
-              _TableHeader('Min'),
-            ),
-
-            DataColumn2(
-              label:
-              _TableHeader('Max'),
-            ),
-          ],
-
-          rows: dailyReport.map(
-                (item) {
-              return DataRow(
-                cells: [
-                  DataCell(
-                    Text(
-                      _formatDate(
-                        item.date,
-                      ),
-                      style:
-                      const TextStyle(
-                        fontWeight:
-                        FontWeight.w600,
-                      ),
-                    ),
-                  ),
-
-
-                  DataCell(
-                    Text(
-                      item.validHours == 0
-                          ? 'NA'
-                          : '${item.averageValue.toStringAsFixed(2)} ${widget.unit}',
-                    ),
-                  ),
-
-                  DataCell(
-                    Text(
-                      item.validHours == 0
-                          ? 'NA'
-                          : '${item.minValue.toStringAsFixed(2)} ${widget.unit}',
-                    ),
-                  ),
-
-                  DataCell(
-                    Text(
-                      item.validHours == 0
-                          ? 'NA'
-                          : '${item.maxValue.toStringAsFixed(2)} ${widget.unit}',
-                    ),
-                  ),
-                ],
-              );
-            },
-          ).toList(),
         ),
       ),
     );
   }
 
-  // ============================================================
-  // FORMAT DATE
-  // ============================================================
-
-  String _formatDate(
-      String value,
-      ) {
-    try {
-      final DateTime date =
-      DateFormat(
-        'yyyy-MM-dd',
-      ).parse(
-        value,
-      );
-
-      return DateFormat(
-        'dd MMM yyyy',
-      ).format(
-        date,
-      );
-    } catch (_) {
-      return value;
-    }
+  Widget _emptyBox(String text) {
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: _boxDecoration(),
+      child: Center(
+        child: Text(text, style: const TextStyle(fontSize: 12, color: _kMuted)),
+      ),
+    );
   }
 
-  // ============================================================
-  // STATUS
-  // ============================================================
+  String _withUnit(String v) => v == 'NA' ? 'NA' : '$v ${widget.unit}';
 
-  Widget _statusWidget(
-      String code,
-      ) {
+  Widget _hourlyTable() {
+    if (hourlyReport.isEmpty) return _emptyBox('No hourly data available');
+
+    return _tableCard(
+      [
+        MapEntry(Icons.schedule, 'Hour'),
+        MapEntry(Icons.show_chart, 'Value'),
+        MapEntry(Icons.arrow_downward, 'Min'),
+        MapEntry(Icons.arrow_upward, 'Max'),
+        MapEntry(Icons.functions, 'Avg'),
+        MapEntry(Icons.verified_outlined, 'Status'),
+      ],
+      hourlyReport.map((item) {
+        return DataRow(cells: [
+          DataCell(Text(item.hour, style: const TextStyle(fontWeight: FontWeight.w600))),
+          DataCell(Text(_withUnit(item.value))),
+          DataCell(Text(_withUnit(item.minValue))),
+          DataCell(Text(_withUnit(item.maxValue))),
+          DataCell(Text(_withUnit(item.averageValue))),
+          DataCell(_statusText(item.errorCode)),
+        ]);
+      }).toList(),
+    );
+  }
+
+  Widget _dailyTable() {
+    if (dailyReport.isEmpty) return _emptyBox('No report data available');
+
+    String cell(SensorDailyReport d, double v) =>
+        d.validHours == 0 ? 'NA' : '${v.toStringAsFixed(2)} ${widget.unit}';
+
+    return _tableCard(
+      [
+        MapEntry(Icons.calendar_month_outlined, 'Date'),
+        MapEntry(Icons.show_chart, 'Average'),
+        MapEntry(Icons.arrow_downward, 'Minimum'),
+        MapEntry(Icons.arrow_upward, 'Maximum'),
+      ],
+      dailyReport.map((d) {
+        return DataRow(cells: [
+          DataCell(Text(_formatDate(d.date), style: const TextStyle(fontWeight: FontWeight.w600))),
+          DataCell(Text(cell(d, d.averageValue))),
+          DataCell(Text(cell(d, d.minValue))),
+          DataCell(Text(cell(d, d.maxValue))),
+        ]);
+      }).toList(),
+    );
+  }
+
+  Widget _statusText(String code) {
     Color color;
     String text;
 
     if (code == '255') {
-      color = Colors.green;
+      color = _kGreen;
       text = 'Normal';
-    } else if (code == 'NA' ||
-        code.trim().isEmpty) {
-      color = Colors.grey;
+    } else if (code == 'NA' || code.trim().isEmpty) {
+      color = _kGrey;
       text = 'NA';
     } else {
-      color = Colors.red;
+      color = _kRed;
       text = 'ERR-$code';
     }
 
-    return Container(
-      padding:
-      const EdgeInsets.symmetric(
-        horizontal: 10,
-        vertical: 4,
-      ),
-
-      decoration: BoxDecoration(
-        color:
-        color.withValues(alpha: 0.08),
-
-        borderRadius:
-        BorderRadius.circular(20),
-
-        border: painting.Border.all(
-          color:
-          color.withValues(alpha: 0.20),
-        ),
-      ),
-
-      child: Text(
-        text,
-        style: TextStyle(
-          color: color,
-          fontWeight:
-          FontWeight.bold,
-          fontSize: 12,
-        ),
-      ),
-    );
-  }
-
-  // ============================================================
-  // ERROR
-  // ============================================================
-
-  void _showError(
-      String message,
-      ) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-      ),
-    );
-  }
-}
-
-// ============================================================
-// TABLE HEADER
-// ============================================================
-
-class _TableHeader
-    extends StatelessWidget {
-  final String text;
-
-  const _TableHeader(
-      this.text,
-      );
-
-  @override
-  Widget build(
-      BuildContext context,
-      ) {
     return Text(
       text,
-      style: const TextStyle(
-        color: Colors.white,
-        fontWeight:
-        FontWeight.bold,
-      ),
+      style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 11),
     );
   }
 }
