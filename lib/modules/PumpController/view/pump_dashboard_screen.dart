@@ -13,6 +13,7 @@ import 'package:hex/utils/constants.dart';
 import 'package:hex/utils/environment.dart';
 import 'package:hex/utils/snack_bar.dart';
 import 'package:provider/provider.dart';
+import 'package:syncfusion_flutter_gauges/gauges.dart';
 
 import '../../../models/customer/site_model.dart';
 import '../../../Screens/dashboard/wave_view.dart';
@@ -22,7 +23,6 @@ import '../../../services/communication_service.dart';
 import '../../../services/http_service.dart';
 import '../model/pump_controller_data_model.dart';
 import '../widget/custom_bouncing_button.dart';
-import '../widget/custom_connection_error.dart';
 import '../widget/custom_countdown_timer.dart';
 import '../widget/custom_gauge.dart';
 import '../widget/mode_card.dart';
@@ -30,18 +30,21 @@ import '../widget/mode_card.dart';
 class PumpDashboardScreen extends StatefulWidget {
   final int userId, customerId;
   final MasterControllerModel masterData;
+  final int refreshTrigger;
   const PumpDashboardScreen({
     super.key,
     required this.userId,
     required this.customerId,
-    required this.masterData
+    required this.masterData,
+    this.refreshTrigger = 0,
   });
 
   @override
   State<PumpDashboardScreen> createState() => _PumpDashboardScreenState();
 }
 
-class _PumpDashboardScreenState extends State<PumpDashboardScreen> with TickerProviderStateMixin{
+class _PumpDashboardScreenState extends State<PumpDashboardScreen>
+    with TickerProviderStateMixin {
   late AnimationController _controller;
   late AnimationController _controller2;
   String _formattedTime = "00:00:00";
@@ -51,13 +54,10 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen> with TickerPr
   final Repository repository = Repository(HttpService());
   late Animation<double> _animation2;
 
-  /// Used to print the phase/reason debug block only when the payload changes
-  /// (build() runs very often, so printing every build would flood the console).
   String _lastDebugSignature = '';
 
   @override
   void initState() {
-    // TODO: implement initState
     super.initState();
     _controller = AnimationController(
       duration: const Duration(seconds: 1),
@@ -68,66 +68,87 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen> with TickerPr
       reverseDuration: const Duration(milliseconds: 500),
       vsync: this,
     )..repeat(reverse: true);
-    _controller.addListener(() {setState(() {});});
+    _controller.addListener(() {
+      if (mounted) setState(() {});
+    });
     _controller.repeat();
-    // mqttService.pumpDashboardPayload = widget.masterData.live?.cM as PumpControllerData?;
-    mqttService.pumpDashboardPayload =
-    widget.masterData.live?.cM != null
-        ? widget.masterData.live?.cM as PumpControllerData?
-        : null;
+    final cm = widget.masterData.live?.cM;
+    mqttService.pumpDashboardPayload = cm is PumpControllerData ? cm : null;
     _animation2 = Tween<double>(begin: 1.0, end: 0.0).animate(_controller2);
-    if(mounted){
+    if (mounted) {
+      getLive();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant PumpDashboardScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.masterData.controllerId != widget.masterData.controllerId ||
+        oldWidget.masterData.deviceId != widget.masterData.deviceId) {
+      requestedLive = 0;
+      final cm = widget.masterData.live?.cM;
+      mqttService.pumpDashboardPayload = cm is PumpControllerData ? cm : null;
+      getLive();
+    } else if (oldWidget.refreshTrigger != widget.refreshTrigger) {
       getLive();
     }
   }
 
   @override
   void dispose() {
-    // TODO: implement dispose
     _controller.dispose();
     _controller2.dispose();
     super.dispose();
   }
 
-  Future<void> liveRequest() async{
-    final result = await context.read<CommunicationService>().sendCommand(
-      payload: AppConstants.wlcModelList.contains(widget.masterData.modelId) ?  '*${jsonEncode({"sentSms": "#live"})}#' : jsonEncode({"sentSms": "#live"}),
-      serverMsg: '',
-    );
+  Future<void> liveRequest() async {
+    await context.read<CommunicationService>().sendCommand(
+          payload: AppConstants.wlcModelList.contains(widget.masterData.modelId)
+              ? '*${jsonEncode({"sentSms": "#live"})}#'
+              : jsonEncode({"sentSms": "#live"}),
+          serverMsg: '',
+        );
   }
 
-  Future<void> getLive() async{
+  Future<void> getLive() async {
     liveRequest();
-    if(mounted){
+    final payload = mqttService.pumpDashboardPayload;
+    if (mounted && payload != null) {
       setState(() {
-        mqttService.pumpDashboardPayload!.dataFetchingStatus = 2;
+        payload.dataFetchingStatus = 2;
       });
       Future.delayed(const Duration(seconds: 10), () {
-        if(mqttService.pumpDashboardPayload!.dataFetchingStatus != 1) {
-          if(mounted){
-            setState(() {
-              mqttService.pumpDashboardPayload!.dataFetchingStatus = 3;
-            });
-          }
+        if (mounted &&
+            mqttService.pumpDashboardPayload != null &&
+            mqttService.pumpDashboardPayload!.dataFetchingStatus != 1) {
+          setState(() {
+            mqttService.pumpDashboardPayload!.dataFetchingStatus = 3;
+          });
         }
       });
     }
   }
 
   void handleLiveRequest() async {
-    if (mqttService.pumpDashboardPayload!.dataFetchingStatus == 1) {
-      if (requestedLive != 1 && mqttService.pumpDashboardPayload!.pumps.any((e) => e.status == 1)) {
+    final payload = mqttService.pumpDashboardPayload;
+    if (payload != null && payload.dataFetchingStatus == 1) {
+      if (requestedLive != 1 && payload.pumps.any((e) => e.status == 1)) {
         await Future.delayed(const Duration(seconds: 1));
         liveRequest();
-        setState(() {
-          requestedLive = 1;
-        });
-      } else if (requestedLive != 2 && mqttService.pumpDashboardPayload!.pumps.every((e) => e.status == 0)) {
+        if (mounted) {
+          setState(() {
+            requestedLive = 1;
+          });
+        }
+      } else if (requestedLive != 2 &&
+          payload.pumps.every((e) => e.status == 0)) {
         await Future.delayed(const Duration(seconds: 1));
         liveRequest();
-        setState(() {
-          requestedLive = 2;
-        });
+        if (mounted) {
+          setState(() {
+            requestedLive = 2;
+          });
+        }
       }
     }
   }
@@ -136,39 +157,30 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen> with TickerPr
     return version.startsWith('1')
         ? version.replaceFirst('1', 'L')
         : version.startsWith('2')
-        ? version.replaceFirst('2', 'G')
-        : version.startsWith('3')
-        ? version.replaceFirst('3', 'W')
-        : version;
+            ? version.replaceFirst('2', 'G')
+            : version.startsWith('3')
+                ? version.replaceFirst('3', 'W')
+                : version;
   }
 
-  // ---------------------------------------------------------------------------
-  // Helpers
-  // ---------------------------------------------------------------------------
-
-  /// Safe double parse: returns 0 for "-", "" or garbage instead of throwing.
   double _toD(dynamic value) => double.tryParse(value.toString().trim()) ?? 0;
 
-  /// Shows whole numbers without decimals, otherwise 2 decimals (e.g. power factor 0.95).
-  String _fmt(double value) =>
-      value == value.roundToDouble() ? value.toStringAsFixed(0) : value.toStringAsFixed(2);
+  String _fmt(double value) => value == value.roundToDouble()
+      ? value.toStringAsFixed(0)
+      : value.toStringAsFixed(2);
 
-  /// Returns the "n-th" comma separated item of a list as double (0 if missing).
   double _at(List<String> list, int i) => i < list.length ? _toD(list[i]) : 0;
 
-  /// Current value at index [i] (use -1 for "last"), with the 2 character prefix
-  /// stripped exactly like before, but without throwing a RangeError.
   String _currentAt(PumpControllerData data, int i) {
     final parts = data.current.toString().split(',');
     if (parts.isEmpty) return '- A';
     final idx = i < 0 ? parts.length - 1 : i;
-    if (idx >= parts.length) return '- A';
+    if (idx < 0 || idx >= parts.length) return '- A';
     final raw = parts[idx].trim();
+    if (raw.isEmpty || raw == '-') return '- A';
     return '${raw.length > 2 ? raw.substring(2) : raw} A';
   }
 
-  /// True when the pump "reason" text describes an ON event (whole word match,
-  /// so words like "controller" / "condition" no longer count as "on").
   bool _reasonIsOn(dynamic pumpItem) {
     if (pumpItem.reasonCode == 0) return pumpItem.status == 1;
     final reason = pumpItem.reason.toString();
@@ -177,12 +189,6 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen> with TickerPr
     return hasOn && !hasOff;
   }
 
-  // ---------------------------------------------------------------------------
-  // DEBUG
-  // ---------------------------------------------------------------------------
-
-  /// Prints raw + parsed R/Y/B voltage, current, power, power factor and every
-  /// pump's reason. Only prints when something in the payload changed.
   void _debugPhaseData(PumpControllerData data) {
     if (!kDebugMode) return;
 
@@ -200,31 +206,30 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen> with TickerPr
     final voltage = data.voltage.toString().split(',');
     final current = data.current.toString().split(',');
     const labels = ['R', 'Y', 'B'];
-    final lineToLine = _at(voltage, 0) > 300 && _at(voltage, 1) > 300 && _at(voltage, 2) > 300;
+    final lineToLine =
+        _at(voltage, 0) > 300 && _at(voltage, 1) > 300 && _at(voltage, 2) > 300;
 
     final b = StringBuffer();
     b.writeln('══════════ PUMP DASHBOARD PHASE DEBUG ══════════');
-    b.writeln('model=${widget.masterData.modelId} | flavor=${F.name} | numberOfPumps=${data.numberOfPumps} | dataFetchingStatus=${data.dataFetchingStatus}');
+    b.writeln(
+        'model=${widget.masterData.modelId} | flavor=${F.name} | numberOfPumps=${data.numberOfPumps} | dataFetchingStatus=${data.dataFetchingStatus}');
     b.writeln('RAW voltage="${data.voltage}"');
     b.writeln('RAW current="${data.current}"');
     b.writeln('RAW power="${data.power}"');
     b.writeln('RAW powerFactor="${data.powerFactor}"');
     b.writeln('RAW energyParameters="${data.energyParameters}"');
-    b.writeln('voltage mode => ${lineToLine ? "LINE-TO-LINE (all > 300)" : "PHASE-TO-NEUTRAL"}');
+    b.writeln(
+        'voltage mode => ${lineToLine ? "LINE-TO-LINE (all > 300)" : "PHASE-TO-NEUTRAL"}');
     for (var i = 0; i < 3; i++) {
       final vRaw = i < voltage.length ? voltage[i] : '<missing>';
       final cRaw = i < current.length ? current[i] : '<missing>';
-      b.writeln('${labels[i]} | voltage raw="$vRaw" parsed=${_at(voltage, i)} | current raw="$cRaw" shown="${_currentAt(data, i)}"');
+      b.writeln(
+          '${labels[i]} | voltage raw="$vRaw" parsed=${_at(voltage, i)} | current raw="$cRaw" shown="${_currentAt(data, i)}"');
     }
-    if (voltage.length != 3) b.writeln('⚠ voltage has ${voltage.length} items (expected 3)');
-    if (current.length != 3) b.writeln('⚠ current has ${current.length} items (expected 3)');
     for (var i = 0; i < data.pumps.length; i++) {
       final p = data.pumps[i];
-      b.writeln('PUMP[$i] status=${p.status} reasonCode=${p.reasonCode} reason="${p.reason}" '
-          '=> reason ${[30, 31, 100].contains(p.reasonCode) ? "HIDDEN (code in 30/31/100)" : "VISIBLE"}');
-    }
-    if (data.dataFetchingStatus != 1) {
-      b.writeln('⚠ dataFetchingStatus != 1 -> reasonCode is forced to 100 in buildNewPumpDetails, so the reason is hidden until live data arrives');
+      b.writeln(
+          'PUMP[$i] status=${p.status} reasonCode=${p.reasonCode} reason="${p.reason}"');
     }
     b.writeln('════════════════════════════════════════════════');
     debugPrint(b.toString());
@@ -236,156 +241,497 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen> with TickerPr
       hasRequestedLive = true;
       Future.microtask(() => handleLiveRequest());
     }
-    final ThemeData themeData = Theme.of(context);
-    return Card(
-      color: Colors.white,
-      surfaceTintColor: Colors.white,
-      shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(15)
-      ),
-      child: RefreshIndicator(
-        onRefresh: getLive,
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          body: StreamBuilder<PumpControllerData?>(
-            stream: mqttService.pumpDashboardPayloadStream,
-            builder: (BuildContext context, AsyncSnapshot<PumpControllerData?> snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              if (!snapshot.hasData || snapshot.data == null) {
-                return const Center(child: Text('Data not available'));
-              }
-              _debugPhaseData(snapshot.data!);
-              return ListView(
-                children: [
-                  const SizedBox(height: 10,),
-                  if(([30, 31].contains(snapshot.data!.pumps[0].reasonCode)))
-                    Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 15),
-                      decoration: BoxDecoration(
-                          color: snapshot.data!.pumps[0].reasonCode == 30 ? Colors.red : Colors.green,
-                          borderRadius: BorderRadius.circular(5)
-                      ),
-                      padding: const EdgeInsets.symmetric(horizontal: 5,),
-                      child: FadeTransition(
-                        opacity: snapshot.data!.pumps[0].reasonCode == 30
-                            ? _animation2
-                            : const AlwaysStoppedAnimation(1.0),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
+
+    return Container(
+      color: const Color(0xFFF4F7F6),
+      child: StreamBuilder<PumpControllerData?>(
+        initialData: mqttService.pumpDashboardPayload,
+        stream: mqttService.pumpDashboardPayloadStream,
+        builder: (BuildContext context,
+            AsyncSnapshot<PumpControllerData?> snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting &&
+              (!snapshot.hasData || snapshot.data == null)) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (!snapshot.hasData || snapshot.data == null) {
+            return const Center(
+              child: Text(
+                'Data not available',
+                style: TextStyle(color: Color(0xFF64748B), fontSize: 14),
+              ),
+            );
+          }
+          final data = snapshot.data!;
+          _debugPhaseData(data);
+
+          final int pumpCount =
+              min(int.tryParse(data.numberOfPumps) ?? 0, data.pumps.length);
+
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              final bool isWide = constraints.maxWidth >= 780;
+
+              return RefreshIndicator(
+                onRefresh: getLive,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(4, 2, 4, 24),
+                  children: [
+                      // 1. STATUS / CONNECTION BANNER
+                      _buildStatusBanner(data),
+                      const SizedBox(height: 14),
+
+                      // 2. TOP ROW: DEVICE INFO CARD + POWER SUPPLY CARD
+                      if (isWide)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Icon(Icons.electric_bolt, color: Colors.white,),
-                            Text(snapshot.data!.pumps[0].reasonCode == 30 ? "Power off" : "Power on", style: const TextStyle(color: Colors.white),)
+                            Expanded(
+                              flex: 4,
+                              child: _buildDeviceInfoCard(data),
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              flex: 8,
+                              child: _buildPowerSupplyCard(data, isWide: true),
+                            ),
                           ],
-                        ),
-                      ),
-                    )
-                  else
-                    ConnectionErrorToast(dataFetchingStatus: snapshot.data!.dataFetchingStatus),
-                  Container(
-                    width: MediaQuery.of(context).size.width <= 500 ? MediaQuery.of(context).size.width : 400,
-                    margin: const EdgeInsets.symmetric(horizontal: 10),
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    decoration: const BoxDecoration(
-                      color: Colors.white,
-                      // boxShadow: AppProperties.customBoxShadowLiteTheme
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        SizedImageMedium(imagePath: 'assets/Images/Png/${F.name.contains('oro') ? 'Oro' : F.name.contains('agritel') ? 'Agritel' : 'SmartComm'}/category_${2}.png'),
-                        Expanded(
-                          child: Column(
+                        )
+                      else ...[
+                        _buildDeviceInfoCard(data),
+                        const SizedBox(height: 14),
+                        _buildPowerSupplyCard(data, isWide: false),
+                      ],
+                      const SizedBox(height: 14),
+
+                      // 3. PUMPS GRID (2 per row on wide, 1 per row on narrow)
+                      if (isWide) ...[
+                        for (int i = 0; i < pumpCount; i += 2) ...[
+                          Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                spacing: 5,
-                                children: [
-                                  Text(widget.masterData.deviceName, style: themeData.textTheme.titleMedium!.copyWith(fontWeight: FontWeight.bold),),
-                                  Badge(
-                                    alignment: const Alignment(-3.1, -1),
-                                    smallSize: 0.1,
-                                    backgroundColor: Colors.transparent,
-                                    label: Text("${snapshot.data?.signalStrength ?? "0"}%", style: const TextStyle(fontSize: 8, color: Colors.red, fontWeight: FontWeight.bold),),
-                                    child: getIcon(snapshot.data!.signalStrength),
-                                  ),
-                                  // SelectableText(widget.deviceId, style: themeData.textTheme.titleSmall!.copyWith(fontWeight: FontWeight.normal, fontSize: 12),),
-                                ],
+                              Expanded(
+                                child: buildNewPumpDetails(
+                                    index: i, pumpData: data),
                               ),
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                spacing: 5,
-                                children: [
-                                  SelectableText(widget.masterData.deviceId, style: themeData.textTheme.titleSmall!.copyWith(fontWeight: FontWeight.normal, fontSize: 12),),
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.end,
-                                    spacing: 5,
-                                    children: [
-                                      Container(
-                                        decoration: BoxDecoration(
-                                            color: const Color(0xffFFFACD),
-                                            border: Border.all(color: const Color(0xffEB7C17)),
-                                            borderRadius: BorderRadius.circular(10)
-                                        ),
-                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                        child: Text('CVS : ${(snapshot.data!.version.toString().split(',').length > 1
-                                            ? snapshot.data!.version.toString().split(',')[0]
-                                            : snapshot.data!.version)}', style: const TextStyle(fontSize: 8, color: Color(0xffEB7C17)),),
-                                      ),
-                                      Container(
-                                        decoration: BoxDecoration(
-                                            color: const Color(0xffFFFACD),
-                                            border: Border.all(color: const Color(0xffEB7C17)),
-                                            borderRadius: BorderRadius.circular(10)
-                                        ),
-                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                        child: Text('MVS : ${(snapshot.data!.version.toString().split(',').length > 1
-                                            ? snapshot.data!.version.toString().split(',')[1]
-                                            : snapshot.data!.version)}', style: const TextStyle(fontSize: 8, color: Color(0xffEB7C17)),),
-                                      ),
-                                    ],
-                                  ),
-                                ],
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: (i + 1 < pumpCount)
+                                    ? buildNewPumpDetails(
+                                        index: i + 1, pumpData: data)
+                                    : const SizedBox.shrink(),
                               ),
                             ],
                           ),
-                        )
+                          const SizedBox(height: 14),
+                        ],
+                      ] else ...[
+                        for (int i = 0; i < pumpCount; i++) ...[
+                          buildNewPumpDetails(index: i, pumpData: data),
+                          const SizedBox(height: 14),
+                        ],
                       ],
-                    ),
+
+                      // 4. LIGHT CONTROL CARD
+                      if (widget.masterData.configObjects
+                              .any((e) => e.objectId == 19) &&
+                          !AppConstants.pumpWithLightModelList
+                              .contains(widget.masterData.modelId) &&
+                          data.pumps.any((p) => p is PumpValveModel)) ...[
+                        _buildLight(
+                          data.pumps.firstWhere((pump) => pump is PumpValveModel)
+                              as PumpValveModel,
+                          data,
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+
+                      // 5. PUMP WITH VALVES MODULE
+                      if (AppConstants.pumpWithValveModelList
+                              .contains(widget.masterData.modelId) &&
+                          data.pumps.any((p) => p is PumpValveModel))
+                        PumpWithValves(
+                          valveData: data.pumps
+                                  .firstWhere((pump) => pump is PumpValveModel)
+                              as PumpValveModel,
+                          dataFetchingStatus: data.dataFetchingStatus,
+                          userId: widget.userId,
+                          customerId: widget.customerId,
+                          masterData: widget.masterData,
+                        ),
+                    ],
                   ),
-                  _buildPhaseWidget(snapshot),
-                  const Divider(),
-                  const SizedBox(height: 15,),
-                  for(var index = 0; index < int.parse(snapshot.data!.numberOfPumps); index++)
-                    buildNewPumpDetails(index: index, pumpData: snapshot.data!,),
-                  if(widget.masterData.configObjects.any((e) => e.objectId == 19) && !AppConstants.pumpWithLightModelList.contains(widget.masterData.modelId))
-                    _buildLight(snapshot.data!.pumps.firstWhere((pump) => pump is PumpValveModel) as PumpValveModel, snapshot.data!),
-                  if(AppConstants.pumpWithValveModelList.contains(widget.masterData.modelId))
-                    PumpWithValves(
-                      valveData: snapshot.data!.pumps.firstWhere((pump) => pump is PumpValveModel) as PumpValveModel,
-                      dataFetchingStatus: snapshot.data!.dataFetchingStatus,
-                      userId: widget.userId,
-                      customerId: widget.customerId,
-                      masterData: widget.masterData,
-                    ),
-                  const SizedBox(height: 20,),
-                ],
-              );
-            },
+                );
+              },
+            );
+          },
+        ),
+      );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 1. OFFLINE / POWER STATUS BANNER
+  // ---------------------------------------------------------------------------
+  Widget _buildStatusBanner(PumpControllerData data) {
+    final bool hasPowerBanner = data.pumps.isNotEmpty &&
+        [30, 31].contains(data.pumps[0].reasonCode) &&
+        data.dataFetchingStatus == 1;
+
+    if (hasPowerBanner) {
+      final bool isPowerOff = data.pumps[0].reasonCode == 30;
+      return FadeTransition(
+        opacity: isPowerOff ? _animation2 : const AlwaysStoppedAnimation(1.0),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color:
+                isPowerOff ? const Color(0xFFFEF2F2) : const Color(0xFFECFDF5),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: isPowerOff
+                  ? const Color(0xFFFECACA)
+                  : const Color(0xFFA7F3D0),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.electric_bolt_rounded,
+                size: 20,
+                color: isPowerOff
+                    ? const Color(0xFFDC2626)
+                    : const Color(0xFF16A34A),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  isPowerOff ? 'Power off detected' : 'Power on restored',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: isPowerOff
+                        ? const Color(0xFFB91C1C)
+                        : const Color(0xFF15803D),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
+      );
+    }
+
+    if (data.dataFetchingStatus == 1) {
+      return const SizedBox.shrink();
+    }
+
+    final bool isSyncing = data.dataFetchingStatus == 2;
+    final Color bgColor =
+        isSyncing ? const Color(0xFFFFFBEB) : const Color(0xFFFEF2F2);
+    final Color borderColor =
+        isSyncing ? const Color(0xFFFDE68A) : const Color(0xFFFECACA);
+    final Color accentColor =
+        isSyncing ? const Color(0xFFD97706) : const Color(0xFFDC2626);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: borderColor),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            isSyncing ? Icons.sync_rounded : Icons.wifi_off_rounded,
+            size: 20,
+            color: accentColor,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isSyncing ? 'Wait for live sync...' : 'Device is offline',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.bold,
+                    color: isSyncing
+                        ? const Color(0xFF92400E)
+                        : const Color(0xFFB91C1C),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  isSyncing
+                      ? 'Fetching latest readings from your pump controller...'
+                      : 'Showing the last readings received. Pump controls are off until it reconnects.',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: isSyncing
+                        ? const Color(0xFFB45309)
+                        : const Color(0xFF991B1B),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          OutlinedButton.icon(
+            onPressed: isSyncing ? null : getLive,
+            icon: Icon(Icons.refresh_rounded, size: 15, color: accentColor),
+            label: Text(
+              'Try again',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: accentColor,
+              ),
+            ),
+            style: OutlinedButton.styleFrom(
+              backgroundColor: Colors.white,
+              side: BorderSide(color: borderColor),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildPhaseWidget(AsyncSnapshot<PumpControllerData?> snapshot) {
-    final List<String> voltage = snapshot.data!.voltage.toString().split(',');
-    final List<String> powerFactor = snapshot.data!.powerFactor != null ? snapshot.data!.powerFactor.toString().split(',') : [];
-    final List<String> power = snapshot.data!.power != null ? snapshot.data!.power.toString().split(',') : [];
+  // ---------------------------------------------------------------------------
+  // 2A. DEVICE INFO CARD
+  // ---------------------------------------------------------------------------
+  Widget _buildDeviceInfoCard(PumpControllerData data) {
+    final versionParts = data.version.toString().split(',');
+    final cvsVersion =
+        versionParts.isNotEmpty ? versionParts[0].trim() : '-';
+    final mvsVersion =
+        versionParts.length > 1 ? versionParts[1].trim() : cvsVersion;
+
+    final int status = data.dataFetchingStatus;
+    final String statusLabel =
+        status == 1 ? 'Online' : (status == 2 ? 'Syncing' : 'Offline');
+    final Color statusBg = status == 1
+        ? const Color(0xFFDCFCE7)
+        : (status == 2 ? const Color(0xFFFEF3C7) : const Color(0xFFFEE2E2));
+    final Color statusFg = status == 1
+        ? const Color(0xFF16A34A)
+        : (status == 2 ? const Color(0xFFD97706) : const Color(0xFFDC2626));
+
+    final int sigStrength =
+        int.tryParse(data.signalStrength?.toString() ?? '0') ?? 0;
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x05000000),
+            blurRadius: 8,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Device Thumbnail Box
+              Container(
+                width: 56,
+                height: 56,
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE6F4F1),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: SizedImageMedium(
+                  imagePath:
+                      'assets/Images/Png/${F.name.contains('oro') ? 'Oro' : F.name.contains('agritel') ? 'Agritel' : 'SmartComm'}/category_2.png',
+                ),
+              ),
+              const SizedBox(width: 14),
+              // Name, ID & Status pill
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.masterData.deviceName,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0F172A),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    SelectableText(
+                      widget.masterData.deviceId,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF64748B),
+                        letterSpacing: 0.3,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 3.5),
+                      decoration: BoxDecoration(
+                        color: statusBg,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: statusFg,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            statusLabel,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: statusFg,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              // Signal Strength
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  getIcon(sigStrength),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${data.signalStrength ?? "0"}%',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFFB45309),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          // Controller & Modem Firmware Row
+          Row(
+            children: [
+              Expanded(
+                child: _buildFirmwareTile(
+                  'Controller firmware (CVS)',
+                  cvsVersion,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _buildFirmwareTile(
+                  'Modem firmware (MVS)',
+                  mvsVersion,
+                ),
+              ),
+            ],
+          ),
+
+          if (data.energyParameters != null &&
+              data.energyParameters.toString().trim().isNotEmpty &&
+              data.energyParameters.toString().contains(',')) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: _buildFirmwareTile(
+                    'Instant Energy',
+                    data.energyParameters.toString().split(',')[0].trim(),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _buildFirmwareTile(
+                    'Cumulative Energy',
+                    data.energyParameters.toString().split(',')[1].trim(),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFirmwareTile(String label, String value) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 10.5,
+              color: Color(0xFF64748B),
+              fontWeight: FontWeight.w500,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            value.isNotEmpty ? value : '-',
+            style: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFF0F172A),
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2B. POWER SUPPLY CARD
+  // ---------------------------------------------------------------------------
+  Widget _buildPowerSupplyCard(PumpControllerData data, {required bool isWide}) {
+    final List<String> voltage = data.voltage.toString().split(',');
+    final List<String> powerFactor =
+        data.powerFactor != null ? data.powerFactor.toString().split(',') : [];
+    final List<String> power =
+        data.power != null ? data.power.toString().split(',') : [];
 
     final double vR = _at(voltage, 0);
     final double vY = _at(voltage, 1);
@@ -393,122 +739,417 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen> with TickerPr
     final bool allAbove300 = vR > 300 && vY > 300 && vB > 300;
     final bool anyAbove300 = vR > 300 || vY > 300 || vB > 300;
 
-    dynamic title;
-    dynamic value;
-    dynamic value2;
-    if(F.name.contains('oro') || F.name.contains('agritel')) {
-      title = !allAbove300
-          ? ["RN ${vR.toStringAsFixed(0)}",
-        "YN ${vY.toStringAsFixed(0)}",
-        "BN ${vB.toStringAsFixed(0)}"] : null;
-      if(snapshot.data!.power != null) {
-        value2 = ["RP ${_at(power, 0).toStringAsFixed(0)}",
-          "YP ${_at(power, 1).toStringAsFixed(0)}",
-          "BP ${_at(power, 2).toStringAsFixed(0)}"];
+    final bool isSinglePhase =
+        AppConstants.singlePhaseWlcModelList.contains(widget.masterData.modelId);
+    final bool isPumpValveSinglePhase =
+        AppConstants.pumpWithValveModelList.contains(widget.masterData.modelId) &&
+            data.pumps.any((p) => p is PumpValveModel) &&
+            (data.pumps.firstWhere((p) => p is PumpValveModel) as PumpValveModel)
+                    .phaseType ==
+                "1";
+
+    // Build per-phase display details matching old voltage mode rules
+    final List<String> primaryLabels;
+    final List<String> primarySubtitles;
+    final List<String> primaryValues;
+    final List<String> secondaryLabel;
+    final List<String> secondaryValue;
+
+    if (F.name.contains('oro') || F.name.contains('agritel')) {
+      if (!allAbove300) {
+        primaryLabels = ['R phase', 'Y phase', 'B phase'];
+        primarySubtitles = [
+          'RN · phase to neutral',
+          'YN · phase to neutral',
+          'BN · phase to neutral',
+        ];
+        primaryValues = [
+          vR.toStringAsFixed(0),
+          vY.toStringAsFixed(0),
+          vB.toStringAsFixed(0),
+        ];
       } else {
-        value2 = allAbove300
-            ? ["RY ${vR.toStringAsFixed(0)}",
-          "YB ${vY.toStringAsFixed(0)}",
-          "BR ${vB.toStringAsFixed(0)}"]
-            : ["RY ${calculatePhToPh(vR, vY)}",
-          "YB ${calculatePhToPh(vY, vB)}",
-          "BR ${calculatePhToPh(vB, vR)}"];
+        primaryLabels = ['R phase', 'Y phase', 'B phase'];
+        primarySubtitles = [
+          'RY · line to line',
+          'YB · line to line',
+          'BR · line to line',
+        ];
+        primaryValues = [
+          vR.toStringAsFixed(0),
+          vY.toStringAsFixed(0),
+          vB.toStringAsFixed(0),
+        ];
       }
-      if(snapshot.data!.powerFactor != null) {
-        value = ["RPF ${_fmt(_at(powerFactor, 0))}",
-          "YPF ${_fmt(_at(powerFactor, 1))}",
-          "BPF ${_fmt(_at(powerFactor, 2))}"];
+
+      if (data.power != null) {
+        secondaryLabel = ['RP', 'YP', 'BP'];
+        secondaryValue = [
+          _at(power, 0).toStringAsFixed(0),
+          _at(power, 1).toStringAsFixed(0),
+          _at(power, 2).toStringAsFixed(0),
+        ];
+      } else {
+        secondaryLabel = ['RY line', 'YB line', 'BR line'];
+        secondaryValue = allAbove300
+            ? [
+                '${vR.toStringAsFixed(0)} V',
+                '${vY.toStringAsFixed(0)} V',
+                '${vB.toStringAsFixed(0)} V',
+              ]
+            : [
+                '${calculatePhToPh(vR, vY)} V',
+                '${calculatePhToPh(vY, vB)} V',
+                '${calculatePhToPh(vB, vR)} V',
+              ];
       }
     } else {
-      value2 = !anyAbove300
-          ? ["RN ${vR.toStringAsFixed(0)}",
-        "YN ${vY.toStringAsFixed(0)}",
-        "BN ${vB.toStringAsFixed(0)}"]
-          : ["RY ${vR.toStringAsFixed(0)}",
-        "YB ${vY.toStringAsFixed(0)}",
-        "BR ${vB.toStringAsFixed(0)}"];
+      primaryLabels = ['R phase', 'Y phase', 'B phase'];
+      primarySubtitles = !anyAbove300
+          ? [
+              'RN · phase to neutral',
+              'YN · phase to neutral',
+              'BN · phase to neutral',
+            ]
+          : ['RY · line to line', 'YB · line to line', 'BR · line to line'];
+      primaryValues = [
+        vR.toStringAsFixed(0),
+        vY.toStringAsFixed(0),
+        vB.toStringAsFixed(0),
+      ];
+      secondaryLabel = ['RY line', 'YB line', 'BR line'];
+      secondaryValue = !anyAbove300
+          ? [
+              '${calculatePhToPh(vR, vY)} V',
+              '${calculatePhToPh(vY, vB)} V',
+              '${calculatePhToPh(vB, vR)} V',
+            ]
+          : [
+              '${vR.toStringAsFixed(0)} V',
+              '${vY.toStringAsFixed(0)} V',
+              '${vB.toStringAsFixed(0)} V',
+            ];
     }
 
+    final List<String?> pfValues = data.powerFactor != null
+        ? [
+            'RPF ${_fmt(_at(powerFactor, 0))}',
+            'YPF ${_fmt(_at(powerFactor, 1))}',
+            'BPF ${_fmt(_at(powerFactor, 2))}',
+          ]
+        : [null, null, null];
+
+    final double avgV = (vR + vY + vB) / 3.0;
+    final double maxDev = [
+      (vR - avgV).abs(),
+      (vY - avgV).abs(),
+      (vB - avgV).abs(),
+    ].reduce(max);
+    final double imbalancePct = avgV > 0 ? (maxDev / avgV) * 100.0 : 0.0;
+
+    final phaseCards = List.generate(isSinglePhase ? 1 : 3, (i) {
+      final Color bg = [
+        const Color(0xFFFEF2F2),
+        const Color(0xFFFEF9C3),
+        const Color(0xFFEFF6FF),
+      ][i];
+      final Color border = [
+        const Color(0xFFFECACA),
+        const Color(0xFFFDE68A),
+        const Color(0xFFBFDBFE),
+      ][i];
+      final Color badgeColor = [
+        const Color(0xFFDC2626),
+        const Color(0xFFD97706),
+        const Color(0xFF2563EB),
+      ][i];
+      final String letter = ['R', 'Y', 'B'][i];
+
+      return _buildPhaseVoltageCard(
+        letter: letter,
+        phaseLabel: primaryLabels[i],
+        voltageVal: primaryValues[i],
+        subtitle: primarySubtitles[i],
+        lineLabel: secondaryLabel[i],
+        lineValue: secondaryValue[i],
+        pfText: pfValues[i],
+        bgColor: bg,
+        borderColor: border,
+        badgeColor: badgeColor,
+      );
+    });
+
     return Container(
-      color: Colors.white,
-      width: MediaQuery.of(context).size.width <= 500 ? MediaQuery.of(context).size.width : 400,
-      padding: const EdgeInsets.only(bottom: 10),
-      margin: const EdgeInsets.symmetric(horizontal: 10),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x05000000),
+            blurRadius: 8,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if(!AppConstants.pumpWithValveModelList.contains(widget.masterData.modelId) || (snapshot.data!.pumps.firstWhere((pump) => pump is PumpValveModel) as PumpValveModel).phaseType != "1")
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                if (AppConstants.singlePhaseWlcModelList.contains(widget.masterData.modelId))
-                  buildContainer(
-                    title: title != null ? title[0] : null,
-                    value: value != null ? value[0] : null,
-                    value2: value2 != null ? value2[0] : null,
-                    color1: Colors.redAccent.shade100,
-                    color2: Colors.redAccent.shade700,
-                  )
-                else
-                  for(var index = 0; index < 3; index++)
-                    buildContainer(
-                      title: title != null ? title[index] : null,
-                      value: value != null ? value[index] : null,
-                      value2: value2 != null ? value2[index] : null,
-                      // value: snapshot.data!.voltage.split(',')[index],
-                      color1: [
-                        Colors.redAccent.shade100,
-                        Colors.amberAccent.shade100,
-                        Colors.lightBlueAccent.shade100,
-                      ][index],
-                      color2: [
-                        Colors.redAccent.shade700,
-                        Colors.amberAccent.shade700,
-                        Colors.lightBlueAccent.shade700,
-                      ][index],
-                    )
-              ],
-            )
-          else
+          Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE0F2FE),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  Icons.bolt_rounded,
+                  size: 19,
+                  color: Color(0xFF0F766E),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Power supply',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                  Text(
+                    (isSinglePhase || isPumpValveSinglePhase)
+                        ? 'Single-phase voltage at the starter'
+                        : '3-phase voltage at the starter',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+
+          if (isPumpValveSinglePhase)
             Container(
-              margin: const EdgeInsets.symmetric(horizontal: 5),
-              decoration: _boxDecoration(Theme.of(context).primaryColor, Theme.of(context).primaryColorDark),
-              // padding: const EdgeInsets.symmetric(vertical: 5),
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0FDFA),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFF99F6E4)),
+              ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Text("VOLTAGE : ", style: TextStyle(color: Colors.white, fontWeight: FontWeight.w400)),
-                  // FIX: int.parse crashed on decimal values like "230.5"
-                  Text(_fmt(vR + vB), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                ],
-              ),
-            ),
-          if(snapshot.data!.energyParameters != null && snapshot.data!.energyParameters.isNotEmpty)
-            const SizedBox(height: 8,),
-          if(snapshot.data!.energyParameters != null && snapshot.data!.energyParameters.isNotEmpty)
-            Container(
-              margin: const EdgeInsets.symmetric(horizontal: 10),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  RichText(
-                      text: TextSpan(
-                          children: [
-                            TextSpan(text: "Instant Energy:", style: TextStyle(color: Theme.of(context).primaryColor, fontSize: 15, fontWeight: FontWeight.bold)),
-                            TextSpan(text: " ${snapshot.data!.energyParameters.split(',')[0]}", style: const TextStyle(color: Colors.black, fontSize: 15, fontWeight: FontWeight.bold)),
-                          ]
-                      )
+                  const Text(
+                    'VOLTAGE : ',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: Color(0xFF0F766E),
+                    ),
                   ),
-                  RichText(
-                      text: TextSpan(
-                          children: [
-                            TextSpan(text: "Cumulative Energy:", style: TextStyle(color: Theme.of(context).primaryColor, fontSize: 15, fontWeight: FontWeight.bold)),
-                            TextSpan(text: " ${snapshot.data!.energyParameters.split(',')[1]}", style: const TextStyle(color: Colors.black, fontSize: 15, fontWeight: FontWeight.bold)),
-                          ]
-                      )
+                  Text(
+                    '${_fmt(vR + vB)} V',
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF0F172A),
+                    ),
                   ),
                 ],
               ),
             )
+          else if (isWide && phaseCards.length > 1)
+            Row(
+              children: [
+                for (int i = 0; i < phaseCards.length; i++) ...[
+                  Expanded(child: phaseCards[i]),
+                  if (i < phaseCards.length - 1) const SizedBox(width: 12),
+                ],
+              ],
+            )
+          else
+            Column(
+              children: [
+                for (int i = 0; i < phaseCards.length; i++) ...[
+                  phaseCards[i],
+                  if (i < phaseCards.length - 1) const SizedBox(height: 10),
+                ],
+              ],
+            ),
+
+          if (!isSinglePhase && !isPumpValveSinglePhase) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                const Text(
+                  'Average phase voltage ',
+                  style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                ),
+                Text(
+                  '${avgV.toStringAsFixed(0)} V',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                const SizedBox(width: 18),
+                const Text(
+                  'Imbalance ',
+                  style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                ),
+                Text(
+                  '${imbalancePct.toStringAsFixed(1)}%',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPhaseVoltageCard({
+    required String letter,
+    required String phaseLabel,
+    required String voltageVal,
+    required String subtitle,
+    required String lineLabel,
+    required String lineValue,
+    String? pfText,
+    required Color bgColor,
+    required Color borderColor,
+    required Color badgeColor,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor, width: 0.9),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 22,
+                height: 22,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: badgeColor,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  letter,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                phaseLabel,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: badgeColor,
+                ),
+              ),
+              if (pfText != null) ...[
+                const Spacer(),
+                Text(
+                  pfText,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: badgeColor,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 10),
+          RichText(
+            text: TextSpan(
+              children: [
+                TextSpan(
+                  text: voltageVal,
+                  style: const TextStyle(
+                    fontSize: 26,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                const TextSpan(
+                  text: ' V',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF475569),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            subtitle,
+            style: const TextStyle(
+              fontSize: 10.5,
+              color: Color(0xFF64748B),
+            ),
+          ),
+          const SizedBox(height: 10),
+          // Dotted horizontal divider
+          SizedBox(
+            width: double.infinity,
+            height: 1,
+            child: CustomPaint(
+              painter: _DottedLinePainter(color: borderColor),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Text(
+                lineLabel,
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: Color(0xFF64748B),
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                lineValue,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -526,41 +1167,43 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen> with TickerPr
       iconColor = Colors.orange;
     } else if (value > 70 && value <= 100) {
       iconData = MdiIcons.signalCellular3;
-      iconColor = Colors.orange;
+      iconColor = Colors.green;
     } else {
       iconData = MdiIcons.signalOff;
-      iconColor = Colors.orange;
+      iconColor = Colors.redAccent;
     }
 
-    return Icon(iconData, color: iconColor);
+    return Icon(iconData, color: iconColor, size: 22);
   }
 
   String calculatePhToPh(double val1, double val2) {
-    double tpc, tp2c;
-    tpc = val1 * val1;
-    tp2c = val2 * val2;
-
-    tpc = (tpc + tp2c);
-    tp2c = val1 * val2;
-
-    tpc = tpc + tp2c;
-
-    tp2c = sqrt(tpc);
-
-    return tp2c.toStringAsFixed(0);
+    double tpc = val1 * val1 + val2 * val2 + val1 * val2;
+    return sqrt(tpc).toStringAsFixed(0);
   }
 
-  Widget buildNewPumpDetails({required int index, required PumpControllerData pumpData}) {
-    final pumps = widget.masterData.configObjects.where((e) => e.objectId == 5).toList();
+  // ---------------------------------------------------------------------------
+  // 3. PUMP DETAILS CARD (NEW UI + ALL OLD CONTROL & SENSOR LOGIC)
+  // ---------------------------------------------------------------------------
+  Widget buildNewPumpDetails({
+    required int index,
+    required PumpControllerData pumpData,
+  }) {
+    final pumps = widget.masterData.configObjects
+        .where((e) => e.objectId == 5)
+        .toList();
+    final String pumpName =
+        index < pumps.length ? pumps[index].name : 'Pump ${index + 1}';
+
     final pumpItem = pumpData.pumps[index];
-    if(![0, 30, 31].contains(pumpItem.reasonCode) && pumpItem.reason.contains('off') && !pumpItem.reason.contains('auto mobile key')) {
+    if (![0, 30, 31].contains(pumpItem.reasonCode) &&
+        pumpItem.reason.contains('off') &&
+        !pumpItem.reason.contains('auto mobile key')) {
       pumpItem.status = 3;
     }
-    if(pumpData.dataFetchingStatus !=1) {
+    if (pumpData.dataFetchingStatus != 1) {
       pumpItem.reasonCode = 100;
       pumpItem.status = 0;
     }
-    final actualReasonCode = pumpData.pumps[index].reasonCode;
 
     _formattedTime = pumpItem.onDelayTimer;
     final voltageTripCondition = [3, 4, 5].contains(pumpItem.reasonCode);
@@ -568,821 +1211,1007 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen> with TickerPr
     final pressureTripCondition = [41, 42].contains(pumpItem.reasonCode);
     final phase = pumpItem.phase;
     final otherTripCondition = [13, 14, 1, 2].contains(pumpItem.reasonCode);
-    final tripCondition = voltageTripCondition || currentTripCondition || otherTripCondition || pressureTripCondition;
-    final remainingTimeCondition = mqttService.isConnected && (pumpItem.maximumRunTimeRemaining != "00:00:00"
-        && pumpItem.maximumRunTimeRemaining != "")
-        && !tripCondition
-        && (pumpItem.status == 1);
-    final cyclicOnDelayCondition = pumpData.dataFetchingStatus == 1 && (pumpItem.cyclicOnDelay != "00:00:00"
-        && pumpItem.cyclicOnDelay != "") && pumpItem.status == 1 && !tripCondition;
-    final cyclicOffDelayCondition = pumpData.dataFetchingStatus == 1 && (pumpItem.cyclicOffDelay != "00:00:00"
-        && pumpItem.cyclicOffDelay != "")
-        && [0, 3].contains(pumpItem.status)
-        && [30, 11].contains(pumpItem.reasonCode);
+    final tripCondition = voltageTripCondition ||
+        currentTripCondition ||
+        otherTripCondition ||
+        pressureTripCondition;
+    final remainingTimeCondition = mqttService.isConnected &&
+        (pumpItem.maximumRunTimeRemaining != "00:00:00" &&
+            pumpItem.maximumRunTimeRemaining != "") &&
+        !tripCondition &&
+        (pumpItem.status == 1);
+    final cyclicOnDelayCondition = pumpData.dataFetchingStatus == 1 &&
+        (pumpItem.cyclicOnDelay != "00:00:00" &&
+            pumpItem.cyclicOnDelay != "") &&
+        pumpItem.status == 1 &&
+        !tripCondition;
+    final cyclicOffDelayCondition = pumpData.dataFetchingStatus == 1 &&
+        (pumpItem.cyclicOffDelay != "00:00:00" &&
+            pumpItem.cyclicOffDelay != "") &&
+        [0, 3].contains(pumpItem.status) &&
+        [30, 11].contains(pumpItem.reasonCode);
 
     const excludedReasons = [0, 30, 31, 32, 40, 100];
-    final allowedResetModelIds = [48, 49, 52, 53, 54, 55];
+    const allowedResetModelIds = [48, 49, 52, 53, 54, 55];
     final showResetButton = !excludedReasons.contains(pumpItem.reasonCode) &&
         allowedResetModelIds.contains(widget.masterData.modelId);
 
-    // Reason text shown next to the pump name
     final bool reasonIsOn = _reasonIsOn(pumpItem);
-    final Color reasonColor = reasonIsOn ? Colors.green.shade700 : Colors.red.shade700;
-    final Color reasonBgColor = reasonIsOn ? Colors.green.shade50 : Colors.red.shade50;
+    final Color reasonColor =
+        reasonIsOn ? const Color(0xFF15803D) : const Color(0xFFDC2626);
+    final Color reasonBgColor =
+        reasonIsOn ? const Color(0xFFDCFCE7) : const Color(0xFFFEE2E2);
     final String reasonText = pumpItem.reasonCode == 0
-        ? (pumpItem.status == 1 ? "Turned on through the mobile" : "Turned off through the mobile")
+        ? (pumpItem.status == 1
+            ? "Turned on through the mobile"
+            : "Turned off through the mobile")
         : pumpItem.reason.toString();
-    final bool showReason = ![30, 31, 100].contains(pumpItem.reasonCode) && reasonText.trim().isNotEmpty;
+    final bool showReason =
+        ![30, 31, 100].contains(pumpItem.reasonCode) &&
+            reasonText.trim().isNotEmpty;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: MediaQuery.of(context).size.width <= 500 ? MediaQuery.of(context).size.width : 400,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    final int pStatus = pumpItem.status;
+    final String statusText = pStatus == 1
+        ? 'Running'
+        : (pStatus == 3 ? 'Fault' : (pStatus == 2 ? 'Waiting' : 'Stopped'));
+    final Color statusBg = pStatus == 1
+        ? const Color(0xFFDCFCE7)
+        : (pStatus == 3
+            ? const Color(0xFFFEE2E2)
+            : (pStatus == 2
+                ? const Color(0xFFFEF3C7)
+                : const Color(0xFFF1F5F9)));
+    final Color statusFg = pStatus == 1
+        ? const Color(0xFF16A34A)
+        : (pStatus == 3
+            ? const Color(0xFFDC2626)
+            : (pStatus == 2
+                ? const Color(0xFFD97706)
+                : const Color(0xFF64748B)));
+
+    // Resolve motor current bars matching old logic
+    final bool isPumpValveSinglePhase =
+        AppConstants.pumpWithValveModelList.contains(widget.masterData.modelId) &&
+            pumpData.pumps.any((p) => p is PumpValveModel) &&
+            (pumpData.pumps.firstWhere((p) => p is PumpValveModel)
+                        as PumpValveModel)
+                    .phaseType ==
+                "1";
+    final int totalPumps = int.tryParse(pumpData.numberOfPumps) ?? 1;
+    final List<Map<String, dynamic>> currentEntries = [];
+
+    if (!isPumpValveSinglePhase) {
+      if (AppConstants.singlePhaseWlcModelList
+          .contains(widget.masterData.modelId)) {
+        currentEntries.add({
+          'label': 'BC - motor current',
+          'value': _currentAt(pumpData, 0),
+          'bg': const Color(0xFFEFF6FF),
+          'fg': const Color(0xFF2563EB),
+        });
+      } else if (totalPumps == 1) {
+        final count =
+            min(3, pumpData.current.toString().split(',').length);
+        for (int i = 0; i < count; i++) {
+          currentEntries.add({
+            'label': ['RC - motor current', 'YC - motor current', 'BC - motor current'][i],
+            'value': _currentAt(pumpData, i),
+            'bg': [
+              const Color(0xFFFEE2E2),
+              const Color(0xFFFEF3C7),
+              const Color(0xFFDBEAFE),
+            ][i],
+            'fg': [
+              const Color(0xFFDC2626),
+              const Color(0xFFD97706),
+              const Color(0xFF2563EB),
+            ][i],
+          });
+        }
+      } else if (totalPumps == 2 && index == 0) {
+        currentEntries.add({
+          'label': 'RC - motor current',
+          'value': _currentAt(pumpData, 0),
+          'bg': const Color(0xFFFEE2E2),
+          'fg': const Color(0xFFDC2626),
+        });
+      } else if (totalPumps == 2 && index == 1) {
+        currentEntries.add({
+          'label': 'YC - motor current',
+          'value': _currentAt(pumpData, 1),
+          'bg': const Color(0xFFFEF3C7),
+          'fg': const Color(0xFFD97706),
+        });
+      } else if (totalPumps == 3 && index == 0) {
+        currentEntries.add({
+          'label': 'RC - motor current',
+          'value': _currentAt(pumpData, 0),
+          'bg': const Color(0xFFFEE2E2),
+          'fg': const Color(0xFFDC2626),
+        });
+      } else if (totalPumps == 3 && index == 1) {
+        currentEntries.add({
+          'label': 'YC - motor current',
+          'value': _currentAt(pumpData, 1),
+          'bg': const Color(0xFFFEF3C7),
+          'fg': const Color(0xFFD97706),
+        });
+      } else if (totalPumps == 3 && index == 2) {
+        currentEntries.add({
+          'label': 'BC - motor current',
+          'value': _currentAt(pumpData, -1),
+          'bg': const Color(0xFFDBEAFE),
+          'fg': const Color(0xFF2563EB),
+        });
+      }
+    } else {
+      currentEntries.add({
+        'label': 'CT - motor current',
+        'value': _currentAt(pumpData, 2),
+        'bg': const Color(0xFFF0FDFA),
+        'fg': const Color(0xFF0F766E),
+      });
+    }
+
+    final bool hasWaterMeter = pumpItem.waterMeter != "-";
+    final bool hasLevel = pumpItem.level.toString().split(',')[0] != "-";
+    final bool hasPressure = pumpItem.pressure != "-";
+    final bool hasFloat = pumpItem.float.split(':').any((e) => e != "-");
+
+    final bool isWlc =
+        AppConstants.wlcModelList.contains(widget.masterData.modelId);
+    final bool isAutoMode =
+        pumpData.manualMode.toUpperCase() == '1' ||
+            pumpData.manualMode.toUpperCase() == 'AUTO';
+    final bool isControlDisabled =
+        (isWlc && isAutoMode) || pumpData.dataFetchingStatus != 1;
+
+    final String helperMessage = pumpData.dataFetchingStatus != 1
+        ? 'Controls are off while the device is offline.'
+        : (isWlc && isAutoMode)
+            ? 'Controls are off while in Auto Mode.'
+            : (showReason ? reasonText : 'Ready for manual control.');
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x05000000),
+            blurRadius: 8,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Header: Icon + Pump Name + Reset button + Status Badge
+          Row(
             children: [
               Container(
-                margin: const EdgeInsets.symmetric(horizontal: 10),
-                padding: const EdgeInsets.symmetric(horizontal: 5),
-                height: 25,
-                width: 140,
+                width: 32,
+                height: 32,
                 decoration: BoxDecoration(
-                  // gradient: AppProperties.linearGradientLeading,
-                    color: Theme.of(context).primaryColorLight,
-                    borderRadius: const BorderRadius.only(topRight: Radius.circular(20), topLeft: Radius.circular(3))
+                  color: const Color(0xFFE0F2FE),
+                  borderRadius: BorderRadius.circular(9),
                 ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        pumps[index].name,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 10),
-                      ),
-                    ),
-                    if(showResetButton)
-                      const VerticalDivider(color: Colors.white54, indent: 5, endIndent: 5,),
-                    if(showResetButton)
-                      InkWell(
-                        onTap: pumpData.dataFetchingStatus == 1 ? () async {
-                          String payLoadFinal = jsonEncode({"sentSms":"RESET"});
+                child: const Icon(
+                  Icons.access_time_rounded,
+                  size: 17,
+                  color: Color(0xFF0F766E),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  pumpName,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0F172A),
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (showResetButton) ...[
+                InkWell(
+                  onTap: pumpData.dataFetchingStatus == 1
+                      ? () async {
+                          String payLoadFinal =
+                              jsonEncode({"sentSms": "RESET"});
                           var data = {
                             "userId": widget.customerId,
                             "controllerId": widget.masterData.controllerId,
                             "data": payLoadFinal,
-                            "messageStatus": "${pumps[index].name} Reset Manually",
+                            "messageStatus": "$pumpName Reset Manually",
                             "createUser": widget.userId,
                             "hardware": payLoadFinal,
                           };
-                          await mqttService.topicToPublishAndItsMessage(payLoadFinal, "${Environment.mqttPublishTopic}/${widget.masterData.deviceId}");
-
+                          await mqttService.topicToPublishAndItsMessage(
+                            payLoadFinal,
+                            "${Environment.mqttPublishTopic}/${widget.masterData.deviceId}",
+                          );
                           await repository.sendManualOperationToServer(data);
-                          GlobalSnackBar.show(context, 'Reset command sent successfully', 200);
+                          if (mounted) {
+                            GlobalSnackBar.show(
+                                context, 'Reset command sent successfully', 200);
+                          }
                           await Future.delayed(const Duration(seconds: 2));
                           liveRequest();
-                        } : null,
-                        borderRadius: BorderRadius.circular(4),
-                        splashColor: Colors.white.withAlpha(80),
-                        highlightColor: Colors.white.withAlpha(40),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 150),
-                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                          child: Text(
-                            "RESET",
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              color: pumpData.dataFetchingStatus == 1 ? Colors.white : Colors.white.withOpacity(0.5),
-                            ),
+                        }
+                      : null,
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF2F2),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFFECACA)),
+                    ),
+                    child: const Text(
+                      'RESET',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFFDC2626),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: statusBg,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: statusFg,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      statusText,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: statusFg,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+
+          if (pumpItem.reasonCode != 30 &&
+              pumpItem.reasonCode != 31 &&
+              (voltageTripCondition ||
+                  currentTripCondition ||
+                  pressureTripCondition)) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(vertical: 5, horizontal: 8),
+                    decoration: BoxDecoration(
+                      color: reasonBgColor,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      'SET ${!pressureTripCondition ? (voltageTripCondition ? (phase == 1 ? "RY" : phase == 2 ? "YB" : "BR") : (phase == 1 ? "RC" : phase == 2 ? "YC" : "BC")) : ''} : ${pumpItem.set}',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0F172A),
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(vertical: 5, horizontal: 8),
+                    decoration: BoxDecoration(
+                      color: reasonBgColor,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      'ACT ${!pressureTripCondition ? (voltageTripCondition ? (phase == 1 ? "RY" : phase == 2 ? "YB" : "BR") : (phase == 1 ? "RC" : phase == 2 ? "YC" : "BC")) : ''} : ${pumpItem.actual}',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0F172A),
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+
+          const SizedBox(height: 14),
+
+          // Middle Body: Pump Image + Start/Stop + Current Bar(s)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Motor Visual Box
+              Container(
+                width: 92,
+                height: 98,
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Image.asset(
+                      pStatus == 1
+                          ? 'assets/gif/runningmotor.gif'
+                          : pStatus == 3
+                              ? 'assets/png/faultmotor.png'
+                              : pStatus == 2
+                                  ? 'assets/png/readymotor.png'
+                                  : 'assets/png/idealmotor.png',
+                      fit: BoxFit.contain,
+                    ),
+                    if (pumpItem.onDelayLeft != "00:00:00" &&
+                        pumpData.dataFetchingStatus == 1 &&
+                        pumpItem.reasonCode != 30)
+                      Positioned(
+                        bottom: 0,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              vertical: 2, horizontal: 6),
+                          decoration: BoxDecoration(
+                            color: Colors.black87,
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: CountdownTimerWidget(
+                            initialSeconds:
+                                Constants.parseTime(_formattedTime).inSeconds,
+                            fontColor: Colors.white,
                           ),
                         ),
                       ),
                   ],
                 ),
               ),
-              // Reason text (was commented out, which is why it never showed)
-              if(showReason)
-                Flexible(
-                  child: Container(
-                    margin: const EdgeInsets.symmetric(horizontal: 10),
-                    child: Text(
-                      reasonText.toUpperCase(),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.right,
-                      style: TextStyle(
-                        color: reasonColor,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        Card(
-          margin: const EdgeInsets.symmetric(horizontal: 10),
-          shape: RoundedRectangleBorder(
-            side: BorderSide(
-              color: Theme.of(context).primaryColorLight,
-              width: 0.5,
-            ),
-            borderRadius: const BorderRadius.only(bottomRight: Radius.circular(10), bottomLeft: Radius.circular(10), topRight: Radius.circular(10)),
-          ),
-          elevation: 4,
-          color: Colors.white,
-          surfaceTintColor: Colors.white,
-          shadowColor: Theme.of(context).primaryColorLight.withAlpha(100),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-            width: MediaQuery.of(context).size.width <= 500 ? MediaQuery.of(context).size.width : 400,
-            decoration: BoxDecoration(
-              // boxShadow: neumorphicButtonShadow,
-              // boxShadow: customBoxShadow,
-                color: Colors.white,
-                borderRadius: const BorderRadius.only(topRight: Radius.circular(10), bottomLeft: Radius.circular(10), bottomRight: Radius.circular(10)),
-                border: Border.all(color: Theme.of(context).primaryColor, width: 0.3)
-            ),
-            child: Column(
-              children: [
-                if(pumpItem.reasonCode != 30 && pumpItem.reasonCode != 31)
-                  SizedBox(
-                    width: double.maxFinite,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        if(voltageTripCondition || currentTripCondition || pressureTripCondition)
-                          Container(
-                              padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 5),
-                              decoration: BoxDecoration(
-                                  color: reasonBgColor,
-                                  borderRadius: BorderRadius.circular(5)
-                              ),
-                              child: RichText(
-                                textAlign: TextAlign.center,
-                                text: TextSpan(
-                                  children: <TextSpan>[
-                                    TextSpan(
-                                      text: 'SET ${!pressureTripCondition ? (voltageTripCondition
-                                          ? phase == 1
-                                          ? "RY"
-                                          : phase == 2
-                                          ? "YB"
-                                          : "BR"
-                                          : phase == 1
-                                          ? "RC"
-                                          : phase == 2
-                                          ? "YC" : "BC"): ''} : ',
-                                      style: const TextStyle(color: Colors.black),
-                                    ),
-                                    TextSpan(
-                                      text: '${pumpItem.set}',
-                                      style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
-                                    ),
-                                  ],
-                                ),
-                              )
-                          ),
-                        if(voltageTripCondition || currentTripCondition || pressureTripCondition)
-                          Container(
-                              padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 5),
-                              decoration: BoxDecoration(
-                                  color: reasonBgColor,
-                                  borderRadius: BorderRadius.circular(5)
-                              ),
-                              child: RichText(
-                                textAlign: TextAlign.center,
-                                text: TextSpan(
-                                  children: <TextSpan>[
-                                    TextSpan(
-                                      text: 'ACT ${!pressureTripCondition ? voltageTripCondition
-                                          ? phase == 1
-                                          ? "RY"
-                                          : phase == 2
-                                          ? "YB"
-                                          : "BR"
-                                          : phase == 1
-                                          ? "RC"
-                                          : phase == 2
-                                          ? "YC" : "BC" : ''} : ',
-                                      style: const TextStyle(color: Colors.black),
-                                    ),
-                                    TextSpan(
-                                      text: '${pumpItem.actual}',
-                                      style: const TextStyle( color: Colors.black, fontWeight: FontWeight.bold),
-                                    ),
-                                  ],
-                                ),
-                              )
-                          ),
-                      ],
-                    ),
-                  ),
-                const SizedBox(height: 10,),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              const SizedBox(width: 14),
+
+              // Controls & Current Column
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // const SizedBox(width: 10,),
-                    Stack(
-                      alignment: AlignmentDirectional.center,
-                      children: [
-                        Image.asset(
-                          pumpData.pumps[index].status == 1
-                              ? 'assets/gif/runningmotor.gif'
-                              : pumpData.pumps[index].status == 3
-                              ? 'assets/png/faultmotor.png'
-                              : pumpData.pumps[index].status == 2
-                              ? 'assets/png/readymotor.png'
-                              : 'assets/png/idealmotor.png',
-                        ),
-                        /*getTypesOfPump(
-                          mode: pumpData.pumps[index].status,
-                          controller: _controller,
-                          animationValue: _animation.value
-                      ),*/
-                        if(pumpItem.onDelayLeft != "00:00:00" && pumpData.dataFetchingStatus == 1 && pumpItem.reasonCode != 30)
-                          Positioned(
-                              top: 8,
-                              left: 22,
-                              child: Container(
-                                  alignment: Alignment.center,
-                                  padding: const EdgeInsets.symmetric(vertical: 1, horizontal: 5),
-                                  decoration: BoxDecoration(
-                                      color: Colors.black,
-                                      borderRadius: BorderRadius.circular(5)
-                                  ),
-                                  child: CountdownTimerWidget(
-                                    initialSeconds: Constants.parseTime(_formattedTime).inSeconds,
-                                    fontColor: Colors.white,
-                                  )
-                              )
-                          )
-                      ],
-                    ),
                     Row(
                       children: [
-                        _buildPumpControlButton(
-                          label: "ON",
-                          color: Colors.green,
-                          command: "on",
-                          delay: Constants.parseTime(pumpItem.onDelayTimer).inSeconds + 3,
-                          pumpData: pumpData,
-                          index: index,
+                        Expanded(
+                          child: _buildModernPumpActionButton(
+                            label: 'Start',
+                            icon: Icons.play_arrow_rounded,
+                            activeColor: const Color(0xFF10B981),
+                            isDisabled: isControlDisabled,
+                            onTap: () => _sendPumpCommand(
+                              pumpData: pumpData,
+                              index: index,
+                              command: 'on',
+                              label: 'ON',
+                              delay: Constants.parseTime(pumpItem.onDelayTimer)
+                                      .inSeconds +
+                                  3,
+                            ),
+                          ),
                         ),
-                        _buildPumpControlButton(
-                          label: "OFF",
-                          color: Colors.red,
-                          command: "off",
-                          delay: 10,
-                          pumpData: pumpData,
-                          index: index,
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _buildModernPumpActionButton(
+                            label: 'Stop',
+                            icon: Icons.stop_rounded,
+                            activeColor: const Color(0xFFEF4444),
+                            isDisabled: isControlDisabled,
+                            onTap: () => _sendPumpCommand(
+                              pumpData: pumpData,
+                              index: index,
+                              command: 'off',
+                              label: 'OFF',
+                              delay: 10,
+                            ),
+                          ),
                         ),
                       ],
                     ),
-                    if(!AppConstants.pumpWithValveModelList.contains(widget.masterData.modelId) || (pumpData.pumps.firstWhere((pump) => pump is PumpValveModel) as PumpValveModel).phaseType != "1")
-                      Column(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                        children: [
-                          if(AppConstants.singlePhaseWlcModelList.contains(widget.masterData.modelId))
-                            buildCurrentContainer(
-                              title: 'BC : ',
-                              value: _currentAt(pumpData, 0),
-                              color1: Colors.lightBlueAccent.shade100,
-                              color2: Colors.lightBlueAccent.shade700,
-                            )
-                          else ...[
-                            if(int.parse(pumpData.numberOfPumps) == 1)
-                              for(var i = 0; i < min(3, pumpData.current.toString().split(',').length); i++)
-                                buildCurrentContainer(
-                                  title: ['RC : ', 'YC : ', 'BC : '][i],
-                                  value: _currentAt(pumpData, i),
-                                  color1: [
-                                    Colors.redAccent.shade100,
-                                    Colors.amberAccent.shade100,
-                                    Colors.lightBlueAccent.shade100,
-                                  ][i],
-                                  color2: [
-                                    Colors.redAccent.shade700,
-                                    Colors.amberAccent.shade700,
-                                    Colors.lightBlueAccent.shade700,
-                                  ][i],
-                                ),
-                            if(int.parse(pumpData.numberOfPumps) == 2 && index == 0)
-                              for(var i = 0; i < int.parse(pumpData.numberOfPumps); i++)
-                                buildCurrentContainer(
-                                  title: ['RC : ', 'YC : '][i],
-                                  value: _currentAt(pumpData, i),
-                                  color1: [
-                                    Colors.redAccent.shade100,
-                                    Colors.amberAccent.shade100,
-                                  ][i],
-                                  color2: [
-                                    Colors.redAccent.shade700,
-                                    Colors.amberAccent.shade700,
-                                  ][i],
-                                ),
-                            if(int.parse(pumpData.numberOfPumps) == 2 && index == 1)
-                              buildCurrentContainer(
-                                title: 'BC : ',
-                                value: _currentAt(pumpData, -1),
-                                color1: Colors.lightBlueAccent.shade100,
-                                color2: Colors.lightBlueAccent.shade700,
-                              ),
-                            if(int.parse(pumpData.numberOfPumps) == 3 && index == 0)
-                              buildCurrentContainer(
-                                title: 'RC : ',
-                                value: _currentAt(pumpData, 0),
-                                color1: Colors.redAccent.shade100,
-                                color2: Colors.redAccent.shade700,
-                              ),
-                            if(int.parse(pumpData.numberOfPumps) == 3 && index == 1)
-                              buildCurrentContainer(
-                                title: 'YC : ',
-                                value: _currentAt(pumpData, 1),
-                                color1: Colors.amberAccent.shade100,
-                                color2: Colors.amberAccent.shade700,
-                              ),
-                            if(int.parse(pumpData.numberOfPumps) == 3 && index == 2)
-                              buildCurrentContainer(
-                                title: 'BC : ',
-                                value: _currentAt(pumpData, -1),
-                                color1: Colors.lightBlueAccent.shade100,
-                                color2: Colors.lightBlueAccent.shade700,
-                              ),
-                          ],
-                        ],
-                      )
-                    else
-                      buildCurrentContainer(
-                        title: 'CT : ',
-                        value: _currentAt(pumpData, 2),
-                        color1: Theme.of(context).primaryColorLight,
-                        color2: Theme.of(context).primaryColor,
+                    const SizedBox(height: 6),
+                    Text(
+                      helperMessage,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: (showReason && !isControlDisabled)
+                            ? reasonColor
+                            : const Color(0xFF64748B),
+                        fontWeight: (showReason && !isControlDisabled)
+                            ? FontWeight.w600
+                            : FontWeight.normal,
                       ),
-                    // const SizedBox(width: 10,),
-                  ],
-                ),
-                // const SizedBox(height: 10,),
-                // const SizedBox(height: 10,),
-                LayoutBuilder(
-                    builder: (BuildContext context, BoxConstraints constraints) {
-                      return Container(
-                        width: constraints.maxWidth,
-                        padding: const EdgeInsets.symmetric(vertical: 5),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 8),
+                    for (int c = 0; c < currentEntries.length; c++) ...[
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
                         decoration: BoxDecoration(
-                          // color: Colors.grey.withOpacity(0.1),
-                            borderRadius: BorderRadius.circular(8)
+                          color: currentEntries[c]['bg'] as Color,
+                          borderRadius: BorderRadius.circular(8),
                         ),
-                        child: Wrap(
-                          alignment: WrapAlignment.spaceEvenly,
-                          runAlignment: WrapAlignment.center,
-                          // spacing: 15,
-                          // runSpacing: 10,
-                          direction: Axis.horizontal,
+                        child: Row(
                           children: [
-                            Container(
-                              margin: const EdgeInsets.symmetric(horizontal: 10),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  if(pumpItem.reasonCode == 8 && pumpItem.dryRunRestartTimeRemaining != "" && pumpItem.dryRunRestartTimeRemaining != "00:00:00")
-                                    Expanded(
-                                      child: _buildCountdownColumn(
-                                        title: " Dry run Restart \nRemaining",
-                                        gradient: AppProperties.linearGradientLeading2,
-                                        initialSeconds: Constants.parseTime(pumpItem.dryRunRestartTimeRemaining).inSeconds,
-                                      ),
-                                    ),
-                                  if (remainingTimeCondition)
-                                    Expanded(
-                                      child: _buildCountdownColumn(
-                                        title: " Max runtime \nRemaining",
-                                        gradient: AppProperties.linearGradientLeading2,
-                                        initialSeconds: Constants.parseTime(pumpItem.maximumRunTimeRemaining).inSeconds,
-                                      ),
-                                    ),
-                                  if (remainingTimeCondition)
-                                    const SizedBox(width: 15),
-                                  if ((cyclicOffDelayCondition || cyclicOnDelayCondition) && pumpData.dataFetchingStatus == 1)
-                                    Expanded(
-                                      child: _buildCountdownColumn(
-                                        title: cyclicOffDelayCondition ? "Cyclic off delay \nRemaining" : "Cyclic on delay \nRemaining",
-                                        gradient: cyclicOffDelayCondition ? AppProperties.redLinearGradientLeading : AppProperties.greenLinearGradientLeading,
-                                        initialSeconds: Constants.parseTime(cyclicOffDelayCondition ? pumpItem.cyclicOffDelay : pumpItem.cyclicOnDelay).inSeconds,
-                                      ),
-                                    ),
-                                ],
+                            Text(
+                              currentEntries[c]['label'] as String,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: currentEntries[c]['fg'] as Color,
                               ),
                             ),
-                            // if(remainingTimeCondition || cyclicOffDelayCondition || cyclicOnDelayCondition)
-                            //   Divider(
-                            //     indent: 10,
-                            //     endIndent: 10,
-                            //     color: Theme.of(context).primaryColor,
-                            //     thickness: 0.3,
-                            //   ),
-                            if (pumpItem.level.toString().split(',')[0] != "-")
-                              _buildPumpDetailColumn(
-                                  title: "Level",
-                                  content: WaveView(
-                                    percentageValue: pumpItem.level.toString().split(',')[1] != '-'
-                                    // ? 70
-                                        ? double.parse(pumpItem.level.toString().split(',')[1])
-                                        : 0,
-                                    width: pumpItem.waterMeter == "-" && pumpItem.pressure == "-" ? constraints.maxWidth/2 - 50 : 50,
-                                    borderRadius: pumpItem.waterMeter == "-" && pumpItem.pressure == "-" ? 15 : 80,
-                                    // height: ,
-                                  ),
-                                  icon: Icons.propane_tank,
-                                  footer1: "${(num.parse(pumpItem.level.toString().split(',')[0]) * 3.2808399).toStringAsFixed(2)} feet",
-                                  footer2: '',
-                                  condition: pumpItem.waterMeter == "-" && pumpItem.pressure == "-"
+                            const Spacer(),
+                            Text(
+                              currentEntries[c]['value'] as String,
+                              style: TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.bold,
+                                color: currentEntries[c]['fg'] as Color,
                               ),
-                            if (pumpItem.waterMeter != "-")
-                              _buildPumpDetailColumn(
-                                  title: "Water meter",
-                                  content: SizedBox(
-                                    height: 100,
-                                    width: constraints.maxWidth * 0.3,
-                                    child: CustomGauge(
-                                      currentValue: pumpItem.waterMeter != '-'
-                                          ? double.parse(pumpItem.waterMeter)
-                                          : 0,
-                                      maxValue: 120.0,
-                                    ),
-                                  ),
-                                  icon: Icons.speed,
-                                  footer1: "${pumpItem.waterMeter} Lps",
-                                  footer2: "total flow:${pumpItem.cumulativeFlow} L",
-                                  condition: pumpItem.level.toString().split(',')[0] == "-" && (pumpItem.pressure == "-")
-                              ),
-                            if (pumpItem.pressure != "-")
-                              _buildPumpDetailColumn(
-                                  title: "Pressure",
-                                  content: SizedBox(
-                                    height: 100,
-                                    width: constraints.maxWidth * 0.3,
-                                    child: CustomGauge(
-                                      currentValue: pumpItem.pressure != '-'
-                                          ? double.parse(pumpItem.pressure)
-                                          : 0,
-                                      maxValue: 15,
-                                    ),
-                                  ),
-                                  icon: MdiIcons.carBrakeLowPressure,
-                                  footer1: "${pumpItem.pressure} bar",
-                                  footer2: '',
-                                  condition: pumpItem.waterMeter == "-" && pumpItem.level.toString().split(',')[0] == "-"
-                              ),
-                            if(pumpItem.float.split(':').every((element) => element != "-"))
-                              Divider(
-                                indent: 10,
-                                endIndent: 10,
-                                color: Theme.of(context).primaryColor,
-                                thickness: 0.3,
-                              ),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                              children: [
-                                for(var i = 0; i < pumpItem.float.split(':').length; i++)
-                                  if(pumpItem.float.split(':')[i] != "-")
-                                    _buildColumn(
-                                        title1: i == 0
-                                            ? "Sump Bottom Float"//Changed as requested by Subash.D
-                                            : i == 1
-                                            ? "Sump Top Float"
-                                            : i == 2
-                                            ? "Tank Bottom Float"
-                                            : i == 3
-                                            ? "Tank Top Float"
-                                            : "Unknown",
-                                        value1: pumpItem.float.split(':')[i].toString() == "1" ? "High" : "Low",
-                                        constraints: constraints,
-                                        icon: MdiIcons.formatFloatCenter,
-                                        color: const Color(0xffb6f6e5)
-                                    ),
-
-                              ],
-                            )
+                            ),
                           ],
                         ),
-                      );
-                    }
+                      ),
+                      if (c < currentEntries.length - 1)
+                        const SizedBox(height: 6),
+                    ],
+                  ],
                 ),
+              ),
+            ],
+          ),
+
+          // Optional Countdown Timers Row
+          if ((pumpItem.reasonCode == 8 &&
+                  pumpItem.dryRunRestartTimeRemaining != "" &&
+                  pumpItem.dryRunRestartTimeRemaining != "00:00:00") ||
+              remainingTimeCondition ||
+              ((cyclicOffDelayCondition || cyclicOnDelayCondition) &&
+                  pumpData.dataFetchingStatus == 1)) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                if (pumpItem.reasonCode == 8 &&
+                    pumpItem.dryRunRestartTimeRemaining != "" &&
+                    pumpItem.dryRunRestartTimeRemaining != "00:00:00")
+                  Expanded(
+                    child: _buildCountdownColumn(
+                      title: "Dry run Restart Remaining",
+                      gradient: AppProperties.linearGradientLeading2,
+                      initialSeconds:
+                          Constants.parseTime(pumpItem.dryRunRestartTimeRemaining)
+                              .inSeconds,
+                    ),
+                  ),
+                if (remainingTimeCondition)
+                  Expanded(
+                    child: _buildCountdownColumn(
+                      title: "Max runtime Remaining",
+                      gradient: AppProperties.linearGradientLeading2,
+                      initialSeconds:
+                          Constants.parseTime(pumpItem.maximumRunTimeRemaining)
+                              .inSeconds,
+                    ),
+                  ),
+                if ((cyclicOffDelayCondition || cyclicOnDelayCondition) &&
+                    pumpData.dataFetchingStatus == 1)
+                  Expanded(
+                    child: _buildCountdownColumn(
+                      title: cyclicOffDelayCondition
+                          ? "Cyclic off delay Remaining"
+                          : "Cyclic on delay Remaining",
+                      gradient: cyclicOffDelayCondition
+                          ? AppProperties.redLinearGradientLeading
+                          : AppProperties.greenLinearGradientLeading,
+                      initialSeconds: Constants.parseTime(
+                        cyclicOffDelayCondition
+                            ? pumpItem.cyclicOffDelay
+                            : pumpItem.cyclicOnDelay,
+                      ).inSeconds,
+                    ),
+                  ),
               ],
             ),
-          ),
-        ),
-        const SizedBox(height: 15,),
-        AppConstants.wlcModelList.contains(widget.masterData.modelId)
-            ? buildModeCard(
-          context: context,
-          modeStatus: pumpData.manualMode, // your live payload value
-          isLoading: false,
-          pumpName: pumps[index].name,
-          onModeSelected: (PumpMode selectedMode) async {
-            String payLoadFinal =
-                '*${jsonEncode({"sentSms": "MANUAL${selectedMode.statusCode}"})}#';
+          ],
 
-            var data = {
-              "userId": widget.customerId,
-              "controllerId": widget.masterData.controllerId,
-              "data": payLoadFinal,
-              "messageStatus": "${pumps[index].name} Mode set to ${selectedMode.label}",
-              "createUser": widget.userId,
-              "hardware": payLoadFinal,
-            };
+          const SizedBox(height: 14),
 
-            final result = await context.read<CommunicationService>().sendCommand(
-              serverMsg: '',
-              payload: payLoadFinal,
-            );
-            debugPrint("mode change result => $result");
+          // Bottom Water Meter / Level / Pressure / Floats
+          if (hasWaterMeter)
+            _buildWaterMeterCard(pumpItem)
+          else if (!hasLevel && !hasPressure && !hasFloat)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF1F5F9),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.info_outline_rounded,
+                      size: 16, color: Color(0xFF64748B)),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'No water meter readings for this pump.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF64748B),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
 
-            await repository.sendManualOperationToServer(data);
+          if (hasLevel || hasPressure || hasFloat) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Wrap(
+                spacing: 16,
+                runSpacing: 10,
+                alignment: WrapAlignment.spaceEvenly,
+                children: [
+                  if (hasLevel)
+                    _buildPumpDetailColumn(
+                      title: "Level",
+                      content: WaveView(
+                        percentageValue:
+                            pumpItem.level.toString().split(',')[1] != '-'
+                                ? double.tryParse(
+                                        pumpItem.level.toString().split(',')[1]) ??
+                                    0
+                                : 0,
+                        width: 60,
+                        borderRadius: 12,
+                      ),
+                      icon: Icons.propane_tank,
+                      footer1:
+                          "${((num.tryParse(pumpItem.level.toString().split(',')[0]) ?? 0) * 3.2808399).toStringAsFixed(2)} feet",
+                      footer2: '',
+                      condition: false,
+                    ),
+                  if (hasPressure)
+                    _buildPumpDetailColumn(
+                      title: "Pressure",
+                      content: SizedBox(
+                        height: 90,
+                        width: 110,
+                        child: CustomGauge(
+                          currentValue:
+                              double.tryParse(pumpItem.pressure.toString()) ?? 0,
+                          maxValue: 15,
+                        ),
+                      ),
+                      icon: MdiIcons.carBrakeLowPressure,
+                      footer1: "${pumpItem.pressure} bar",
+                      footer2: '',
+                      condition: false,
+                    ),
+                  if (hasFloat)
+                    for (var i = 0; i < pumpItem.float.split(':').length; i++)
+                      if (pumpItem.float.split(':')[i] != "-")
+                        _buildColumn(
+                          title1: i == 0
+                              ? "Sump Bottom Float"
+                              : i == 1
+                                  ? "Sump Top Float"
+                                  : i == 2
+                                      ? "Tank Bottom Float"
+                                      : i == 3
+                                          ? "Tank Top Float"
+                                          : "Unknown",
+                          value1: pumpItem.float.split(':')[i].toString() == "1"
+                              ? "High"
+                              : "Low",
+                          icon: MdiIcons.formatFloatCenter,
+                          color: const Color(0xffb6f6e5),
+                        ),
+                ],
+              ),
+            ),
+          ],
 
-            GlobalSnackBar.show(
-              context,
-              '${selectedMode.label} set successfully',
-              200,
-            );
-          },
-        ) : Container(),
+          if (AppConstants.wlcModelList.contains(widget.masterData.modelId)) ...[
+            const SizedBox(height: 12),
+            buildModeCard(
+              context: context,
+              modeStatus: pumpData.manualMode,
+              isLoading: false,
+              pumpName: pumpName,
+              onModeSelected: (PumpMode selectedMode) async {
+                String payLoadFinal =
+                    '*${jsonEncode({"sentSms": "MANUAL${selectedMode.statusCode}"})}#';
 
-      ],
+                var data = {
+                  "userId": widget.customerId,
+                  "controllerId": widget.masterData.controllerId,
+                  "data": payLoadFinal,
+                  "messageStatus":
+                      "$pumpName Mode set to ${selectedMode.label}",
+                  "createUser": widget.userId,
+                  "hardware": payLoadFinal,
+                };
+
+                await context.read<CommunicationService>().sendCommand(
+                      serverMsg: '',
+                      payload: payLoadFinal,
+                    );
+                await repository.sendManualOperationToServer(data);
+
+                if (mounted) {
+                  GlobalSnackBar.show(
+                    context,
+                    '${selectedMode.label} set successfully',
+                    200,
+                  );
+                }
+              },
+            ),
+          ],
+        ],
+      ),
     );
   }
 
-
-
-  Widget buildManualModeCard({
-    required String manualModeStatus,
-    required Function(bool) onToggle,
-    required String pumpName,
-    bool isLoading = false,
+  Widget _buildModernPumpActionButton({
+    required String label,
+    required IconData icon,
+    required Color activeColor,
+    required bool isDisabled,
+    required VoidCallback onTap,
   }) {
-    bool isOn = manualModeStatus == '0';
+    return InkWell(
+      onTap: isDisabled ? null : onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        height: 40,
+        decoration: BoxDecoration(
+          color: isDisabled ? const Color(0xFFF1F5F9) : activeColor,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: isDisabled ? const Color(0xFFE2E8F0) : activeColor,
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 17,
+              color: isDisabled ? const Color(0xFF94A3B8) : Colors.white,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: isDisabled ? const Color(0xFF64748B) : Colors.white,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _sendPumpCommand({
+    required PumpControllerData pumpData,
+    required int index,
+    required String command,
+    required String label,
+    required int delay,
+  }) async {
+    final bool isWlc =
+        AppConstants.wlcModelList.contains(widget.masterData.modelId);
+    setState(() => pumpData.pumps[index].status = 2);
+    final data = {
+      "userId": widget.customerId,
+      "controllerId": widget.masterData.controllerId,
+      "data": {"sentSms": "motor${index + 1}$command"},
+      "messageStatus": "Motor${index + 1} $label",
+      "createUser": widget.userId,
+      "hardware": {"sentSms": "motor${index + 1}$command"},
+    };
+    final payload = {"sentSms": "motor${index + 1}$command"};
+    final normalCommand = jsonEncode(payload);
+    final String wlcCommand = '*$normalCommand#';
+    final result = await context.read<CommunicationService>().sendCommand(
+          serverMsg: '',
+          payload: isWlc ? wlcCommand : normalCommand,
+        );
+    debugPrint("motor on/off result => $result");
+    await repository.sendManualOperationToServer(data);
+    await Future.delayed(Duration(seconds: delay));
+    liveRequest();
+  }
+
+  String _formatIndianInt(int val) {
+    final s = val.abs().toString();
+    final prefix = val < 0 ? '-' : '';
+    if (s.length <= 3) return '$prefix$s';
+    final last3 = s.substring(s.length - 3);
+    final rest = s.substring(0, s.length - 3);
+    final rev = rest.split('').reversed.join();
+    final grouped = rev.replaceAllMapped(RegExp(r'.{2}'), (m) => '${m.group(0)},');
+    final head = grouped.split('').reversed.join();
+    final cleanHead = head.startsWith(',') ? head.substring(1) : head;
+    return '$prefix$cleanHead,$last3';
+  }
+
+  Widget _buildWaterMeterCard(IndividualPumpData pumpItem) {
+    final double flowRate =
+        double.tryParse(pumpItem.waterMeter.toString().trim()) ?? 0.0;
+    final String rawCum =
+        pumpItem.cumulativeFlow.toString().replaceAll(',', '').trim();
+    final double? cumVal = double.tryParse(rawCum);
+    final String formattedLiters = cumVal != null
+        ? _formatIndianInt(cumVal.round())
+        : pumpItem.cumulativeFlow.toString();
+    final String klStr =
+        cumVal != null ? '≈ ${(cumVal / 1000).round()} kL' : '';
 
     return Container(
-      margin: const EdgeInsets.symmetric(vertical: 6),
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: isOn ? Colors.green.withOpacity(0.2) : Colors.grey.withOpacity(0.1),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
+        color: const Color(0xFFF1F5F9),
+        borderRadius: BorderRadius.circular(12),
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: Material(
-          color: Colors.white,
-          child: Column(
-            children: [
-              InkWell(
-                onTap: isLoading ? null : () => onToggle(!isOn),
-                splashColor: isOn ? Colors.green.withOpacity(0.1) : Colors.grey.withOpacity(0.1),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.water_drop_outlined,
+                        size: 13, color: Color(0xFF475569)),
+                    SizedBox(width: 5),
+                    Text(
+                      'WATER METER',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 0.6,
+                        color: Color(0xFF475569),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Flow rate now',
+                  style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                ),
+                const SizedBox(height: 1),
+                RichText(
+                  text: TextSpan(
                     children: [
-                      // Left side - Pump info with live indicator
-                      Expanded(
-                        child: Row(
-                          children: [
-                            // Animated status dot
-                            AnimatedContainer(
-                              duration: const Duration(milliseconds: 300),
-                              width: 10,
-                              height: 10,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: isOn ? Colors.green : Colors.grey,
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: (isOn ? Colors.green : Colors.grey).withOpacity(0.6),
-                                    blurRadius: 6,
-                                    spreadRadius: 1,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    pumpName,
-                                    style: const TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.black87,
-                                    ),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Row(
-                                    children: [
-                                      Icon(
-                                        isOn ? Icons.flash_on : Icons.flash_off,
-                                        size: 14,
-                                        color: isOn ? Colors.green : Colors.grey,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        isOn ? "Manual Control Active" : "Auto Mode",
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          color: isOn ? Colors.green.shade700 : Colors.grey.shade600,
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
+                      TextSpan(
+                        text: flowRate.toStringAsFixed(1),
+                        style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF0F172A),
                         ),
                       ),
-
-                      const SizedBox(width: 12),
-
-                      // Right side - Modern toggle switch
-                      Container(
-                        width: 52,
-                        height: 28,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(30),
-                          color: isOn ? Colors.green : Colors.grey.shade300,
-                        ),
-                        child: Stack(
-                          alignment: isOn ? Alignment.centerRight : Alignment.centerLeft,
-                          children: [
-                            AnimatedContainer(
-                              duration: const Duration(milliseconds: 250),
-                              curve: Curves.easeOutCubic,
-                              width: 24,
-                              height: 24,
-                              margin: const EdgeInsets.symmetric(horizontal: 2),
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: Colors.white,
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withOpacity(0.2),
-                                    blurRadius: 4,
-                                    offset: const Offset(0, 1),
-                                  ),
-                                ],
-                              ),
-                              child: isLoading
-                                  ? const Center(
-                                child: SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    valueColor: AlwaysStoppedAnimation<Color>(Colors.green),
-                                  ),
-                                ),
-                              )
-                                  : Icon(
-                                isOn ? Icons.check : Icons.close,
-                                size: 12,
-                                color: isOn ? Colors.green : Colors.grey,
-                              ),
-                            ),
-                          ],
+                      const TextSpan(
+                        text: ' L/s',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF475569),
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
                     ],
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 8),
+                const Text(
+                  'Total water pumped',
+                  style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                ),
+                const SizedBox(height: 1),
+                RichText(
+                  text: TextSpan(
+                    children: [
+                      TextSpan(
+                        text: formattedLiters,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                      const TextSpan(
+                        text: ' L',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF475569),
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (klStr.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    klStr,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
-        ),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 140,
+            height: 92,
+            child: SfRadialGauge(
+              axes: [
+                RadialAxis(
+                  minimum: 0,
+                  maximum: 100,
+                  startAngle: 180,
+                  endAngle: 0,
+                  showTicks: false,
+                  interval: 50,
+                  radiusFactor: 0.95,
+                  axisLabelStyle: const GaugeTextStyle(
+                    fontSize: 9.5,
+                    color: Color(0xFF64748B),
+                  ),
+                  labelOffset: 10,
+                  axisLineStyle: const AxisLineStyle(
+                    thickness: 0.25,
+                    thicknessUnit: GaugeSizeUnit.factor,
+                    cornerStyle: CornerStyle.bothCurve,
+                    color: Color(0xFFE2E8F0),
+                  ),
+                  pointers: [
+                    const RangePointer(
+                      value: 100.0,
+                      width: 0.25,
+                      sizeUnit: GaugeSizeUnit.factor,
+                      cornerStyle: CornerStyle.bothCurve,
+                      gradient: SweepGradient(
+                        colors: [
+                          Color(0xFF5CE1B5),
+                          Color(0xFFF6AD55),
+                          Color(0xFFEF6C57),
+                        ],
+                        stops: [0.0, 0.55, 1.0],
+                      ),
+                    ),
+                    NeedlePointer(
+                      value: flowRate.clamp(0.0, 100.0),
+                      needleLength: 0.65,
+                      needleStartWidth: 1.5,
+                      needleEndWidth: 2.5,
+                      needleColor: const Color(0xFF0F172A),
+                      knobStyle: const KnobStyle(
+                        knobRadius: 0.09,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
 
-
   Widget _buildLight(PumpValveModel pumpItem, PumpControllerData pumpData) {
-    return Column(
-      children: [
-        SizedBox(
-          width: MediaQuery.of(context).size.width <= 500 ? MediaQuery.of(context).size.width : 400,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        children: [
+          Row(
             children: [
-              Container(
-                margin: const EdgeInsets.symmetric(horizontal: 10),
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                height: 25,
-                width: 80,
-                decoration: BoxDecoration(
-                  // gradient: AppProperties.linearGradientLeading,
-                    color: Theme.of(context).primaryColorLight,
-                    borderRadius: const BorderRadius.only(topRight: Radius.circular(20), topLeft: Radius.circular(3))
-                ),
-                child: const Center(
-                  child: Text(
-                    "Light",
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white,),
-                  ),
+              const Text(
+                'Light',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF0F172A),
                 ),
               ),
-              if(pumpData.dataFetchingStatus == 1)
-                Expanded(
-                  child: Container(
-                    margin: const EdgeInsets.symmetric(horizontal: 15),
-                    child: Text(pumpItem.lightReason,
-                      style: TextStyle(
-                        overflow: TextOverflow.ellipsis,
-                        color: (pumpItem.lightReason.contains('ON') ? Colors.green.shade700 : Colors.red.shade700),
-                        fontWeight: FontWeight.bold,
-                        // fontSize: titleFontSize
-                      ),
-                      textAlign: TextAlign.right,
-                      // overflow: TextOverflow.ellipsis,
-                    ),
+              const Spacer(),
+              if (pumpData.dataFetchingStatus == 1)
+                Text(
+                  pumpItem.lightReason,
+                  style: TextStyle(
+                    color: pumpItem.lightReason.contains('ON')
+                        ? const Color(0xFF16A34A)
+                        : const Color(0xFFDC2626),
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12,
                   ),
                 ),
             ],
           ),
-        ),
-        Card(
-          margin: const EdgeInsets.symmetric(horizontal: 10),
-          shape: RoundedRectangleBorder(
-            side: BorderSide(
-              color: Theme.of(context).primaryColorLight,
-              width: 0.5,
-            ),
-            borderRadius: const BorderRadius.only(bottomRight: Radius.circular(10), bottomLeft: Radius.circular(10), topRight: Radius.circular(10)),
-          ),
-          elevation: 4,
-          color: Colors.white,
-          surfaceTintColor: Colors.white,
-          shadowColor: Theme.of(context).primaryColorLight.withAlpha(100),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-            width: MediaQuery.of(context).size.width <= 500 ? MediaQuery.of(context).size.width : 400,
-            decoration: BoxDecoration(
-              // boxShadow: neumorphicButtonShadow,
-              // boxShadow: customBoxShadow,
-                color: Colors.white,
-                borderRadius: const BorderRadius.only(topRight: Radius.circular(10), bottomLeft: Radius.circular(10), bottomRight: Radius.circular(10)),
-                border: Border.all(color: Theme.of(context).primaryColor, width: 0.3)
-            ),
-            child: Column(
-              children: [
-                const SizedBox(height: 10,),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    // const SizedBox(width: 10,),
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      // decoration: BoxDecoration(
-                      //   shape: BoxShape.circle,
-                      //   color: pumpItem.light == "1" ? Colors.yellow.shade100 : Colors.grey.shade200,
-                      //   border: Border.all(color: pumpItem.light == "1" ? Colors.yellow : Colors.grey),
-                      //   boxShadow: [
-                      //     BoxShadow(
-                      //       color: pumpItem.light == "1" ? Colors.yellow.shade300.withOpacity(0.5) : pumpItem.light == "2" ? Colors.red.withOpacity(0.3) : Colors.grey.withOpacity(0.3),
-                      //       spreadRadius: pumpItem.light == "1" ? 10 : 5,
-                      //       blurRadius: 10,
-                      //       offset: const Offset(0, 3),
-                      //     ),
-                      //   ],
-                      // ),
-                      child: Image.asset(
-                        pumpData.dataFetchingStatus == 1 ? pumpItem.light == "1" ? "assets/gif/light on.gif" : "assets/png/light off.png" : "assets/png/light off.png",
-                        width: 80,
-                        height: 90,
-                      ),
-                      /*child: Icon(
-                        pumpItem.light == "1" ? Icons.lightbulb : Icons.lightbulb_outlined,
-                        color: pumpItem.light == "1" ? Colors.yellow.shade700 : pumpItem.light == "2" ? Colors.red.shade600 : Colors.grey.shade600,
-                        size: 40,
-                        semanticLabel: pumpItem.light == "1" ? 'Light On' : 'Light Off',
-                      ),*/
-                    ),
-                    Row(
-                      children: [
-                        BounceEffectButton(
-                          label: "ON",
-                          textColor: Colors.green,
-                          onTap: pumpData.dataFetchingStatus == 1 ? () async {
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              Image.asset(
+                pumpData.dataFetchingStatus == 1
+                    ? pumpItem.light == "1"
+                        ? "assets/gif/light on.gif"
+                        : "assets/png/light off.png"
+                    : "assets/png/light off.png",
+                width: 72,
+                height: 80,
+              ),
+              Row(
+                children: [
+                  BounceEffectButton(
+                    label: "ON",
+                    textColor: Colors.green,
+                    onTap: pumpData.dataFetchingStatus == 1
+                        ? () async {
                             setState(() => pumpItem.light = "2");
                             var data = {
                               "userId": widget.customerId,
@@ -1392,16 +2221,22 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen> with TickerPr
                               "createUser": widget.userId,
                               "hardware": {"sentSms": "lighton"},
                             };
-                            await mqttService.topicToPublishAndItsMessage(jsonEncode({"sentSms": "lighton"}), "${Environment.mqttPublishTopic}/${widget.masterData.deviceId}",);
+                            await mqttService.topicToPublishAndItsMessage(
+                              jsonEncode({"sentSms": "lighton"}),
+                              "${Environment.mqttPublishTopic}/${widget.masterData.deviceId}",
+                            );
                             await repository.sendManualOperationToServer(data);
                             await Future.delayed(const Duration(seconds: 2));
                             liveRequest();
-                          } : null,
-                        ),
-                        BounceEffectButton(
-                          label: "OFF",
-                          textColor: Colors.red,
-                          onTap: pumpData.dataFetchingStatus == 1 ? () async {
+                          }
+                        : null,
+                  ),
+                  const SizedBox(width: 8),
+                  BounceEffectButton(
+                    label: "OFF",
+                    textColor: Colors.red,
+                    onTap: pumpData.dataFetchingStatus == 1
+                        ? () async {
                             setState(() => pumpItem.light = "2");
                             var data = {
                               "userId": widget.customerId,
@@ -1411,99 +2246,51 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen> with TickerPr
                               "createUser": widget.userId,
                               "hardware": {"sentSms": "lightoff"},
                             };
-                            await mqttService.topicToPublishAndItsMessage(jsonEncode({"sentSms": "lightoff"}), "${Environment.mqttPublishTopic}/${widget.masterData.deviceId}",);
+                            await mqttService.topicToPublishAndItsMessage(
+                              jsonEncode({"sentSms": "lightoff"}),
+                              "${Environment.mqttPublishTopic}/${widget.masterData.deviceId}",
+                            );
                             await repository.sendManualOperationToServer(data);
                             await Future.delayed(const Duration(seconds: 2));
                             liveRequest();
-                          } : null,
-                        )
-                      ],
-                    ),
-                    /* Column(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        if(int.parse(pumpData.numberOfPumps) == 1)
-                          for(var i = 0; i < pumpData.current.toString().split(',').length; i++)
-                            buildCurrentContainer(
-                              title: ['RC : ', 'YC : ', 'BC : '][i],
-                              value: "${pumpData.current.toString().split(',')[i].substring(2)} A",
-                              color1: [
-                                Colors.redAccent.shade100,
-                                Colors.amberAccent.shade100,
-                                Colors.lightBlueAccent.shade100,
-                              ][i],
-                              color2: [
-                                Colors.redAccent.shade700,
-                                Colors.amberAccent.shade700,
-                                Colors.lightBlueAccent.shade700,
-                              ][i],
-                            ),
-                      ],
-                    )*/
-                    // const SizedBox(width: 10,),
-                  ],
-                ),
-              ],
-            ),
+                          }
+                        : null,
+                  ),
+                ],
+              ),
+            ],
           ),
-        ),
-        const SizedBox(height: 15,)
-      ],
-    );
-  }
-
-  Widget _buildPumpControlButton({required String label, required Color color, required String command, required int delay, required PumpControllerData pumpData, required int index}) {
-    bool isWlc = AppConstants.wlcModelList.contains(widget.masterData.modelId);
-    bool isAutoMode = pumpData.manualMode.toUpperCase() == '1' || pumpData.manualMode.toUpperCase() == 'AUTO';
-    bool isDisabled = (isWlc && isAutoMode) || pumpData.dataFetchingStatus != 1;
-
-    return BounceEffectButton(
-      label: label,
-      textColor: color,
-      onTap: !isDisabled ? () async {
-        setState(() => pumpData.pumps[index].status = 2);
-        var data = {
-          "userId": widget.customerId,
-          "controllerId": widget.masterData.controllerId,
-          "data": {"sentSms": "motor${index+1}$command"},
-          "messageStatus": "Motor${index+1} $label",
-          "createUser": widget.userId,
-          "hardware": {"sentSms": "motor${index+1}$command"},
-        };
-        var payload = {"sentSms": "motor${index+1}$command"};
-        var normalCommand = jsonEncode(payload);
-        String? wlcCommand = '*$normalCommand#';
-        final result = await context.read<CommunicationService>().sendCommand(
-          serverMsg: '',
-          payload: isWlc ? wlcCommand : normalCommand,
-        );
-        debugPrint("motor on/off result => $result");
-        // await mqttService.topicToPublishAndItsMessage(jsonEncode({"sentSms": "motor${index+1}$command"}), "${Environment.mqttPublishTopic}/${widget.masterData.deviceId}",);
-        await repository.sendManualOperationToServer(data);
-        await Future.delayed(Duration(seconds: delay));
-        liveRequest();
-      } : null,
+        ],
+      ),
     );
   }
 
   Widget _buildColumn({
     required String title1,
     required String value1,
-    BoxConstraints? constraints,
     IconData? icon,
-    Color? color
+    Color? color,
   }) {
-    return SizedBox(
-      width: constraints != null ? constraints.maxWidth * 0.25 : null,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(title1, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w300), textAlign: TextAlign.center,),
-          Text(value1, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),)
-        ],
-      ),
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          title1,
+          style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 2),
+        Text(
+          value1,
+          style: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.bold,
+            color: Color(0xFF0F172A),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1518,137 +2305,24 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen> with TickerPr
         Text(
           title.toUpperCase(),
           textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.normal, color: Colors.black38),
+          style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
         ),
-        IntrinsicWidth(
-          child: Container(
-            decoration: BoxDecoration(
-              // gradient: gradient,
-                borderRadius: BorderRadius.circular(5),
-                border: Border.all(color: Colors.grey, width: 0.5)
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            child: CountdownTimerWidget(
-              initialSeconds: initialSeconds,
-              fontColor: Colors.black,
-              fontSize: 14,
-              fontWeight: FontWeight.bold,
-            ),
+        const SizedBox(height: 4),
+        Container(
+          decoration: BoxDecoration(
+            color: const Color(0xFFF8FAFC),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: const Color(0xFFCBD5E1)),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          child: CountdownTimerWidget(
+            initialSeconds: initialSeconds,
+            fontColor: const Color(0xFF0F172A),
+            fontSize: 13,
+            fontWeight: FontWeight.bold,
           ),
         ),
       ],
-    );
-  }
-
-  Widget buildButton({required String label, required Color color, required VoidCallback? onTap}) {
-    return InkWell(
-      onTap: onTap,
-      child: Card(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
-        color: color,
-        elevation: 10,
-        child: Padding(
-          padding: const EdgeInsets.all(10),
-          child: Text(
-            label,
-            style: TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.bold,
-              fontSize: 18,
-              shadows: [Shadow(offset: const Offset(2, 2), blurRadius: 6, color: Colors.black.withOpacity(0.3))],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget buildContainer({
-    String? title,
-    required String? value,
-    String? value2,
-    required Color color1,
-    required Color color2,
-  }) {
-    return Expanded(
-      child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 5),
-        decoration: _boxDecoration(color1, color2),
-        // padding: const EdgeInsets.symmetric(vertical: 5),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if(title != null) Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w400)),
-            if(value != null) Text(value, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w400,)),
-            if (value2 != null) Text(value2, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w400)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget buildCurrentContainer({
-    required String title,
-    required String value,
-    required Color color1,
-    required Color color2,
-  }) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 5),
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      width: 100,
-      decoration: BoxDecoration(
-        // gradient: LinearGradient(
-        //   colors: [color1, color2],
-        //   begin: Alignment.topCenter,
-        //   end: Alignment.bottomCenter,
-        // ),
-        color: color1,
-        borderRadius: BorderRadius.circular(5),
-        border: Border.all(color: color2, width: 0.3),
-        boxShadow: [
-          BoxShadow(
-            color: color2.withOpacity(0.5),
-            offset: const Offset(0, 0),
-            // blurRadius: 2,
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            title,
-            style: const TextStyle(
-              color: Colors.black,
-              fontWeight: FontWeight.w400,
-              // fontSize: titleFontSize,
-            ),
-          ),
-          // SizedBox(height: 8),
-          Expanded(
-            child: Text(
-              value,
-              style: const TextStyle(
-                color: Colors.black,
-                fontWeight: FontWeight.bold,
-                // fontSize: titleFontSize,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  BoxDecoration _boxDecoration(Color color1, Color color2) {
-    return BoxDecoration(
-      gradient: LinearGradient(colors: [color1, color2], begin: Alignment.topCenter, end: Alignment.bottomCenter),
-      borderRadius: BorderRadius.circular(8),
-      border: Border.all(color: color2, width: 0.3),
-      boxShadow: [BoxShadow(color: color2.withOpacity(0.5), offset: const Offset(0, 0))],
     );
   }
 
@@ -1658,100 +2332,63 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen> with TickerPr
     required String footer1,
     required String footer2,
     required IconData icon,
-    bool condition = true
+    bool condition = true,
   }) {
-    if(condition) {
-      return Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Row(
-            children: [
-              Container(
-                height: 35,
-                width: 35,
-                decoration: BoxDecoration(
-                    gradient: AppProperties.linearGradientLeading,
-                    shape: BoxShape.circle
-                ),
-                child: Icon(icon, color: Colors.white,),
-              ),
-              const SizedBox(width: 10,),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title.toUpperCase(),
-                    style: TextStyle(fontWeight: FontWeight.bold, color: Theme.of(context).primaryColor),
-                  ),
-                  const SizedBox(height: 5,),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text("Actual value".toUpperCase(), style: const TextStyle(fontWeight: FontWeight.w400),),
-                          const SizedBox(height: 5,),
-                          if(footer2 != '')
-                            Text("total flow".toUpperCase(), style: const TextStyle(fontWeight: FontWeight.w400),),
-                        ],
-                      ),
-                      const SizedBox(width: 5,),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(":".toUpperCase(), style: const TextStyle(fontWeight: FontWeight.w400, ),),
-                          const SizedBox(height: 5,),
-                          if(footer2 != '')
-                            Text(":".toUpperCase(), style: const TextStyle(fontWeight: FontWeight.w400, ),),
-                        ],
-                      ),
-                      const SizedBox(width: 5,),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(footer1, style: const TextStyle(fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis,),
-                          const SizedBox(height: 5,),
-                          if(footer2 != '')
-                            Text(footer2.split(':')[1], style: const TextStyle(fontWeight: FontWeight.bold, ),),
-                        ],
-                      ),
-                    ],
-                  )
-                ],
-              ),
-            ],
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          title.toUpperCase(),
+          style: const TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.bold,
+            color: Color(0xFF475569),
           ),
-          content
-        ],
-      );
-    }
-    return Container(
-      margin: const EdgeInsets.only(top: 10),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(title.toUpperCase()),
-          content,
-          Text(footer1, style: const TextStyle(fontWeight: FontWeight.bold),),
-          if(footer2 != '')
-          // Text(footer2)
-            Container(
-              decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(5)
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-              child: Column(
-                children: [
-                  Text(footer2.split(':')[0].toUpperCase(), style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
-                  Text(footer2.split(':')[1], style: const TextStyle(color: Colors.black)),
-                ],
-              ),
-            )
-        ],
-      ),
+        ),
+        const SizedBox(height: 4),
+        content,
+        const SizedBox(height: 4),
+        Text(
+          footer1,
+          style: const TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.bold,
+            color: Color(0xFF0F172A),
+          ),
+        ),
+        if (footer2 != '')
+          Text(
+            footer2,
+            style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+          ),
+      ],
     );
   }
+}
+
+class _DottedLinePainter extends CustomPainter {
+  final Color color;
+  const _DottedLinePainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1;
+    const double dashWidth = 3;
+    const double dashSpace = 3;
+    double startX = 0;
+    while (startX < size.width) {
+      canvas.drawLine(
+        Offset(startX, 0),
+        Offset(min(startX + dashWidth, size.width), 0),
+        paint,
+      );
+      startX += dashWidth + dashSpace;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DottedLinePainter oldDelegate) =>
+      oldDelegate.color != color;
 }
