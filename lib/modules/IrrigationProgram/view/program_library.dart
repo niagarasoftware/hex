@@ -70,6 +70,7 @@ class _ProgramLibraryScreenNewState extends State<ProgramLibraryScreenNew> {
   ProgramQueueModel programQueueModel = ProgramQueueModel.fromJson({});
   bool isLoading = false;
   int selectedProgramIndex = 0;
+  int _mobileViewTab = 0; // 0 = List view, 1 = Details view on mobile
 
   @override
   void initState() {
@@ -177,87 +178,111 @@ class _ProgramLibraryScreenNewState extends State<ProgramLibraryScreenNew> {
         scrolledUnderElevation: 0,
         centerTitle: false,
         automaticallyImplyLeading: false,
-        titleSpacing: 16,
-        title: Row(
-          children: [
-            InkWell(
-              onTap: () {
-                widget.callbackFunction('Program created');
-                Navigator.pop(context);
-              },
-              borderRadius: BorderRadius.circular(20),
-              child: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                ),
-                child: const Icon(Icons.arrow_back, size: 20, color: Color(0xFF1E293B)),
-              ),
-            ),
-            const SizedBox(width: 16),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
+        titleSpacing: 12,
+        title: Builder(
+          builder: (context) {
+            final isMobile = MediaQuery.of(context).size.width < 600;
+            return Row(
               children: [
-                const Text(
-                  'Program Library',
-                  style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF1E1B4B),
+                InkWell(
+                  onTap: () {
+                    widget.callbackFunction('Program created');
+                    Navigator.pop(context);
+                  },
+                  borderRadius: BorderRadius.circular(20),
+                  child: Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: const Icon(Icons.arrow_back, size: 18, color: Color(0xFF1E293B)),
                   ),
                 ),
-                Text(
-                  'Manage irrigation Planning Methods, manual cycles and zone assignments',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.grey[600],
-                    fontWeight: FontWeight.w400,
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'Program Library',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: isMobile ? 18 : 22,
+                          fontWeight: FontWeight.bold,
+                          color: const Color(0xFF1E1B4B),
+                        ),
+                      ),
+                      Text(
+                        'Manage irrigation planning & zone assignments',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: isMobile ? 11 : 12,
+                          color: Colors.grey[600],
+                          fontWeight: FontWeight.w400,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
-            ),
-          ],
+            );
+          },
         ),
         actions: [
-          if (AppConstants.ecoGemAndPlusModelList.contains(widget.modelId))
-            Padding(
-              padding: const EdgeInsets.only(right: 8.0),
-              child: OutlinedButton(
-                onPressed: () async {
-                  await getUserDayCountRtc();
-                  showIrrigationSettings(context);
-                },
-                style: OutlinedButton.styleFrom(
-                  side: BorderSide(color: primaryPurple),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                ),
-                child: Text("Day count RTC", style: TextStyle(color: primaryPurple, fontWeight: FontWeight.w600)),
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.only(right: 16.0),
-            child: FilledButton.icon(
-              onPressed: () {
-                if (AppConstants.ecoGemAndPlusModelList.contains(widget.modelId)) {
-                  irrigationProgramMainProvider.programLibrary!.programLimit = 4;
-                }
-                createProgram(context, irrigationProgramMainProvider);
-              },
-              style: FilledButton.styleFrom(
-                backgroundColor: primaryPurple,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-              ),
-              icon: const Icon(Icons.add, size: 18, color: Colors.white),
-              label: const Text(
-                "Create Program",
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
-              ),
-            ),
+          Builder(
+            builder: (context) {
+              final isMobile = MediaQuery.of(context).size.width < 600;
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (AppConstants.ecoGemAndPlusModelList.contains(widget.modelId))
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6.0),
+                      child: OutlinedButton(
+                        onPressed: () async {
+                          await getUserDayCountRtc();
+                          showIrrigationSettings(context);
+                        },
+                        style: OutlinedButton.styleFrom(
+                          side: BorderSide(color: primaryPurple),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                          padding: EdgeInsets.symmetric(horizontal: isMobile ? 8 : 16, vertical: isMobile ? 6 : 10),
+                        ),
+                        child: Text(
+                          isMobile ? "RTC" : "Day count RTC",
+                          style: TextStyle(color: primaryPurple, fontWeight: FontWeight.w600, fontSize: isMobile ? 11 : 13),
+                        ),
+                      ),
+                    ),
+                  Padding(
+                    padding: EdgeInsets.only(right: isMobile ? 8.0 : 16.0),
+                    child: FilledButton.icon(
+                      onPressed: () {
+                        if (AppConstants.ecoGemAndPlusModelList.contains(widget.modelId)) {
+                          irrigationProgramMainProvider.programLibrary!.programLimit = 4;
+                        }
+                        createProgram(context, irrigationProgramMainProvider);
+                      },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: primaryPurple,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                        padding: EdgeInsets.symmetric(horizontal: isMobile ? 10 : 18, vertical: isMobile ? 8 : 12),
+                      ),
+                      icon: const Icon(Icons.add, size: 16, color: Colors.white),
+                      label: Text(
+                        isMobile ? "Create" : "Create Program",
+                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: isMobile ? 12 : 13),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -267,6 +292,7 @@ class _ProgramLibraryScreenNewState extends State<ProgramLibraryScreenNew> {
               child: LayoutBuilder(
                 builder: (BuildContext context, BoxConstraints constraints) {
                   final filteredList = _getFilteredPrograms();
+                  final isMobile = constraints.maxWidth < 600;
                   final isWide = constraints.maxWidth >= 850;
 
                   if (selectedProgramIndex >= filteredList.length) {
@@ -275,37 +301,68 @@ class _ProgramLibraryScreenNewState extends State<ProgramLibraryScreenNew> {
                   final selectedProgram = filteredList.isNotEmpty ? filteredList[selectedProgramIndex] : null;
 
                   return Padding(
-                    padding: const EdgeInsets.all(16.0),
-                    child: isWide
-                        ? Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              // Left Master List Panel
-                              SizedBox(
-                                width: 340,
-                                child: _buildMasterListPanel(filteredList),
-                              ),
-                              const SizedBox(width: 16),
-                              // Right Program Detail Panel
-                              Expanded(
-                                child: _buildDetailPanel(selectedProgram),
-                              ),
-                            ],
-                          )
-                        : Column(
-                            children: [
-                              Expanded(
-                                flex: 4,
-                                child: _buildMasterListPanel(filteredList),
-                              ),
-                              const SizedBox(height: 12),
-                              if (selectedProgram != null)
-                                Expanded(
-                                  flex: 5,
-                                  child: _buildDetailPanel(selectedProgram),
-                                ),
-                            ],
-                          ),
+                    padding: EdgeInsets.all(isMobile ? 8.0 : 16.0),
+                    child: isMobile
+                        ? (_mobileViewTab == 0 || selectedProgram == null
+                            ? _buildMasterListPanel(filteredList, isMobile: true)
+                            : Column(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                    color: Colors.white,
+                                    child: Row(
+                                      children: [
+                                        TextButton.icon(
+                                          onPressed: () => setState(() => _mobileViewTab = 0),
+                                          icon: const Icon(Icons.arrow_back, size: 18),
+                                          label: const Text("Back to Programs"),
+                                        ),
+                                        const Spacer(),
+                                        Text(
+                                          selectedProgram.programName.isNotEmpty
+                                              ? selectedProgram.programName
+                                              : selectedProgram.defaultProgramName,
+                                          style: const TextStyle(fontWeight: FontWeight.bold),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Expanded(
+                                    child: _buildDetailPanel(selectedProgram),
+                                  ),
+                                ],
+                              ))
+                        : (isWide
+                            ? Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  // Left Master List Panel
+                                  SizedBox(
+                                    width: 340,
+                                    child: _buildMasterListPanel(filteredList),
+                                  ),
+                                  const SizedBox(width: 16),
+                                  // Right Program Detail Panel
+                                  Expanded(
+                                    child: _buildDetailPanel(selectedProgram),
+                                  ),
+                                ],
+                              )
+                            : Column(
+                                children: [
+                                  Expanded(
+                                    flex: 4,
+                                    child: _buildMasterListPanel(filteredList),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  if (selectedProgram != null)
+                                    Expanded(
+                                      flex: 5,
+                                      child: _buildDetailPanel(selectedProgram),
+                                    ),
+                                ],
+                              )),
                   );
                 },
               ),
@@ -314,7 +371,7 @@ class _ProgramLibraryScreenNewState extends State<ProgramLibraryScreenNew> {
     );
   }
 
-  Widget _buildMasterListPanel(List<Program> filteredList) {
+  Widget _buildMasterListPanel(List<Program> filteredList, {bool isMobile = false}) {
     final activeCount = _getActiveCount();
     final inactiveCount = _getInactiveCount();
 
@@ -506,11 +563,12 @@ class _ProgramLibraryScreenNewState extends State<ProgramLibraryScreenNew> {
 
                       return InkWell(
                         onTap: () {
-                          if (selectedProgramIndex == idx) {
+                          if (selectedProgramIndex == idx && !isMobile) {
                             navigateToIrrigationProgram(program);
                           } else {
                             setState(() {
                               selectedProgramIndex = idx;
+                              if (isMobile) _mobileViewTab = 1;
                             });
                           }
                         },
@@ -935,29 +993,30 @@ class _ProgramLibraryScreenNewState extends State<ProgramLibraryScreenNew> {
 
     final isManual = !scheduleByDays && !scheduleAsRunList;
 
-    return Container(
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.02),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Header Row: Title & Action Buttons
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: InkWell(
+    return SingleChildScrollView(
+      physics: const BouncingScrollPhysics(),
+      child: Container(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.02),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Header Row: Title & Action Buttons
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                InkWell(
                   onTap: () => navigateToIrrigationProgram(program),
                   borderRadius: BorderRadius.circular(8),
                   child: Tooltip(
@@ -969,7 +1028,7 @@ class _ProgramLibraryScreenNewState extends State<ProgramLibraryScreenNew> {
                           child: Text(
                             name,
                             style: TextStyle(
-                              fontSize: 24,
+                              fontSize: 22,
                               fontWeight: FontWeight.bold,
                               color: textDark,
                             ),
@@ -981,174 +1040,177 @@ class _ProgramLibraryScreenNewState extends State<ProgramLibraryScreenNew> {
                     ),
                   ),
                 ),
-              ),
-              Row(
-                children: [
-                  // Configure Program Steps Button
-                  OutlinedButton.icon(
-                    onPressed: () => navigateToIrrigationProgram(program),
-                    style: OutlinedButton.styleFrom(
-                      side: BorderSide(color: primaryPurple, width: 1.5),
-                      backgroundColor: activeBgLavender,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    ),
-                    icon: Icon(Icons.tune, size: 16, color: primaryPurple),
-                    label: Text(
-                      "Configure Steps",
-                      style: TextStyle(color: primaryPurple, fontWeight: FontWeight.bold, fontSize: 13),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  // Primary Action Button (Run Now / Activate)
-                  FilledButton.icon(
-                    onPressed: () async {
-                      if (program.active == "1") {
-                        var dataToMqtt = program.hardwareData;
-                        try {
-                          if (AppConstants.ecoGemAndPlusModelList.contains(widget.modelId)) {
-                            final result = await showDialog<String>(
-                              context: context,
-                              barrierDismissible: false,
-                              builder: (BuildContext context) {
-                                return EcoGemProgressDialog(
-                                  payloads: List<String>.from(dataToMqtt),
-                                  deviceId: widget.deviceId,
-                                  mqttService: MqttService(),
+                const SizedBox(height: 12),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      // Configure Program Steps Button
+                      OutlinedButton.icon(
+                        onPressed: () => navigateToIrrigationProgram(program),
+                        style: OutlinedButton.styleFrom(
+                          side: BorderSide(color: primaryPurple, width: 1.5),
+                          backgroundColor: activeBgLavender,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        ),
+                        icon: Icon(Icons.tune, size: 16, color: primaryPurple),
+                        label: Text(
+                          "Configure Steps",
+                          style: TextStyle(color: primaryPurple, fontWeight: FontWeight.bold, fontSize: 13),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      // Primary Action Button (Run Now / Activate)
+                      FilledButton.icon(
+                        onPressed: () async {
+                          if (program.active == "1") {
+                            var dataToMqtt = program.hardwareData;
+                            try {
+                              if (AppConstants.ecoGemAndPlusModelList.contains(widget.modelId)) {
+                                final result = await showDialog<String>(
+                                  context: context,
+                                  barrierDismissible: false,
+                                  builder: (BuildContext context) {
+                                    return EcoGemProgressDialog(
+                                      payloads: List<String>.from(dataToMqtt),
+                                      deviceId: widget.deviceId,
+                                      mqttService: MqttService(),
+                                    );
+                                  },
                                 );
-                              },
-                            );
 
-                            if (result != null) {
-                              setState(() {
-                                controllerReadStatus = result;
-                              });
-                            }
-                          } else {
-                            await validatePayloadSent(
-                              dialogContext: context,
-                              context: context,
-                              acknowledgedFunction: () {
-                                setState(() {
-                                  controllerReadStatus = "1";
-                                });
-                              },
-                              payload: dataToMqtt,
-                              payloadCode: "2500",
-                              deviceId: widget.deviceId,
-                            ).whenComplete(() async {
-                              if (MqttService().acknowledgementPayload!['cM']['4201']['Code'] != "200") {
-                                setState(() {
-                                  controllerReadStatus = "0";
+                                if (result != null) {
+                                  setState(() {
+                                    controllerReadStatus = result;
+                                  });
+                                }
+                              } else {
+                                await validatePayloadSent(
+                                  dialogContext: context,
+                                  context: context,
+                                  acknowledgedFunction: () {
+                                    setState(() {
+                                      controllerReadStatus = "1";
+                                    });
+                                  },
+                                  payload: dataToMqtt,
+                                  payloadCode: "2500",
+                                  deviceId: widget.deviceId,
+                                ).whenComplete(() async {
+                                  if (MqttService().acknowledgementPayload!['cM']['4201']['Code'] != "200") {
+                                    setState(() {
+                                      controllerReadStatus = "0";
+                                    });
+                                  }
                                 });
                               }
-                            });
+                              await saveProgramDetails(program, dataToMqtt);
+                              await Future.delayed(const Duration(seconds: 1), () async {
+                                await irrigationProgramMainProvider.programLibraryData(widget.customerId, widget.controllerId);
+                              });
+                            } catch (error) {
+                              showSnackBar(message: 'Failed to update because of $error', context: context);
+                            }
+                          } else {
+                            showConfirmationDialog(program, "active");
                           }
-                          await saveProgramDetails(program, dataToMqtt);
-                          await Future.delayed(const Duration(seconds: 1), () async {
-                            await irrigationProgramMainProvider.programLibraryData(widget.customerId, widget.controllerId);
-                          });
-                        } catch (error) {
-                          showSnackBar(message: 'Failed to update because of $error', context: context);
-                        }
-                      } else {
-                        showConfirmationDialog(program, "active");
-                      }
-                    },
-                    style: FilledButton.styleFrom(
-                      backgroundColor: primaryPurple,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                    ),
-                    icon: Icon(
-                      program.active == "1" ? Icons.play_arrow : Icons.check_circle_outline,
-                      size: 16,
-                      color: Colors.white,
-                    ),
-                    label: Text(
-                      program.active == "1" ? "Run now" : "Activate",
-                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  // Edit Button
-                  OutlinedButton(
-                    onPressed: () {
-                      final programList = irrigationProgramMainProvider.programLibrary!.program;
-                      showEditItemDialog(program, selectedProgramIndex, programList);
-                    },
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: Color(0xFFE2E8F0)),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    ),
-                    child: const Text("Edit", style: TextStyle(color: Color(0xFF1E293B), fontWeight: FontWeight.w600, fontSize: 13)),
-                  ),
-                  if (program.active == "1") ...[
-                    const SizedBox(width: 8),
-                    OutlinedButton.icon(
-                      onPressed: () {
-                        showConfirmationDialog(program, "inactive");
-                      },
-                      style: OutlinedButton.styleFrom(
-                        side: const BorderSide(color: Color(0xFFFEE2E2)),
-                        backgroundColor: const Color(0xFFFEF2F2),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        },
+                        style: FilledButton.styleFrom(
+                          backgroundColor: primaryPurple,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                        ),
+                        icon: Icon(
+                          program.active == "1" ? Icons.play_arrow : Icons.check_circle_outline,
+                          size: 16,
+                          color: Colors.white,
+                        ),
+                        label: Text(
+                          program.active == "1" ? "Run now" : "Activate",
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                        ),
                       ),
-                      icon: const Icon(Icons.block, size: 16, color: Color(0xFFDC2626)),
-                      label: const Text("Deactivate", style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w600, fontSize: 13)),
-                    ),
-                  ],
-                  const SizedBox(width: 8),
-                  // Copy Button
-                  OutlinedButton(
-                    onPressed: () {
-                      tempProgramName = "";
-                      copyController.selection = TextSelection(
-                        baseOffset: 0,
-                        extentOffset: copyController.text.length,
-                      );
-                      final serialNumber = irrigationProgramMainProvider.programLibrary!.program.any((element) => element.programName.isEmpty)
-                          ? irrigationProgramMainProvider.programLibrary!.program.firstWhere((element) => element.programName.isEmpty).serialNumber
-                          : irrigationProgramMainProvider.programLibrary!.program.length + 1;
-                      final programType = program.programType;
-                      String defaultProgramName = "Program $serialNumber";
-                      copyController.text = defaultProgramName;
-                      programCopy(
-                        program: program,
-                        serialNumber: serialNumber,
-                        programType: programType,
-                        programName: defaultProgramName,
-                        defaultProgramName: defaultProgramName,
-                        programLibraryData: irrigationProgramMainProvider.programLibrary!.program,
-                        context: context,
-                      );
-                    },
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: Color(0xFFE2E8F0)),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    ),
-                    child: const Text("Copy", style: TextStyle(color: Color(0xFF1E293B), fontWeight: FontWeight.w600, fontSize: 13)),
+                      const SizedBox(width: 8),
+                      // Edit Button
+                      OutlinedButton(
+                        onPressed: () {
+                          final programList = irrigationProgramMainProvider.programLibrary!.program;
+                          showEditItemDialog(program, selectedProgramIndex, programList);
+                        },
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: Color(0xFFE2E8F0)),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        ),
+                        child: const Text("Edit", style: TextStyle(color: Color(0xFF1E293B), fontWeight: FontWeight.w600, fontSize: 13)),
+                      ),
+                      if (program.active == "1") ...[
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            showConfirmationDialog(program, "inactive");
+                          },
+                          style: OutlinedButton.styleFrom(
+                            side: const BorderSide(color: Color(0xFFFEE2E2)),
+                            backgroundColor: const Color(0xFFFEF2F2),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          ),
+                          icon: const Icon(Icons.block, size: 16, color: Color(0xFFDC2626)),
+                          label: const Text("Deactivate", style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w600, fontSize: 13)),
+                        ),
+                      ],
+                      const SizedBox(width: 8),
+                      // Copy Button
+                      OutlinedButton(
+                        onPressed: () {
+                          tempProgramName = "";
+                          copyController.selection = TextSelection(
+                            baseOffset: 0,
+                            extentOffset: copyController.text.length,
+                          );
+                          final serialNumber = irrigationProgramMainProvider.programLibrary!.program.any((element) => element.programName.isEmpty)
+                              ? irrigationProgramMainProvider.programLibrary!.program.firstWhere((element) => element.programName.isEmpty).serialNumber
+                              : irrigationProgramMainProvider.programLibrary!.program.length + 1;
+                          final programType = program.programType;
+                          String defaultProgramName = "Program $serialNumber";
+                          copyController.text = defaultProgramName;
+                          programCopy(
+                            program: program,
+                            serialNumber: serialNumber,
+                            programType: programType,
+                            programName: defaultProgramName,
+                            defaultProgramName: defaultProgramName,
+                            programLibraryData: irrigationProgramMainProvider.programLibrary!.program,
+                            context: context,
+                          );
+                        },
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: Color(0xFFE2E8F0)),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        ),
+                        child: const Text("Copy", style: TextStyle(color: Color(0xFF1E293B), fontWeight: FontWeight.w600, fontSize: 13)),
+                      ),
+                      const SizedBox(width: 8),
+                      // Delete Button
+                      OutlinedButton(
+                        onPressed: () {
+                          showConfirmationDialog(program, "delete");
+                        },
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: Color(0xFFFEE2E2)),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        ),
+                        child: const Text("Delete", style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w600, fontSize: 13)),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  // Delete Button
-                  OutlinedButton(
-                    onPressed: () {
-                      showConfirmationDialog(program, "delete");
-                    },
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: Color(0xFFFEE2E2)),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    ),
-                    child: const Text("Delete", style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w600, fontSize: 13)),
-                  ),
-                ],
-              ),
-            ],
-          ),
+                ),
+              ],
+            ),
           const SizedBox(height: 12),
           // Badges Row
           Row(
@@ -1277,7 +1339,7 @@ class _ProgramLibraryScreenNewState extends State<ProgramLibraryScreenNew> {
                   }),
           ),
 
-          const Spacer(),
+          const SizedBox(height: 24),
           const Divider(color: Color(0xFFF1F5F9)),
           const SizedBox(height: 8),
           // Footer bar
@@ -1296,8 +1358,9 @@ class _ProgramLibraryScreenNewState extends State<ProgramLibraryScreenNew> {
           ),
         ],
       ),
-    );
-  }
+    ),
+  );
+}
 
   void showIrrigationSettings(BuildContext parentContext) {
     final theme = Theme.of(parentContext);
