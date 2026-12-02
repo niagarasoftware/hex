@@ -606,149 +606,302 @@ class _WaterAndFertilizerScreenState extends State<WaterAndFertilizerScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Header Row
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF5F3FF),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: const Icon(Icons.science_outlined, color: Color(0xFF7C3AED), size: 20),
-                  ),
-                  const SizedBox(width: 12),
-                  const Text(
-                    "FERTIGATION INJECTION SITE",
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF0F172A),
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                ],
-              ),
-
-              // Central / Local Segmented Toggle
-              Container(
-                padding: const EdgeInsets.all(3),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF1F5F9),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Row(
+          isWide
+              ? Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    InkWell(
-                      onTap: () => programPvd.editSegmentedCentralLocal(0),
-                      borderRadius: BorderRadius.circular(18),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: isCentral ? Colors.white : Colors.transparent,
-                          borderRadius: BorderRadius.circular(18),
-                          boxShadow: isCentral
-                              ? [BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 4)]
-                              : null,
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF5F3FF),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(Icons.science_outlined, color: Color(0xFF7C3AED), size: 20),
                         ),
-                        child: Text(
-                          "Central Injection",
+                        const SizedBox(width: 12),
+                        const Text(
+                          "FERTIGATION INJECTION SITE",
                           style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: isCentral ? FontWeight.bold : FontWeight.w500,
-                            color: isCentral ? const Color(0xFF0F172A) : const Color(0xFF64748B),
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF0F172A),
+                            letterSpacing: 0.5,
                           ),
                         ),
-                      ),
+                      ],
                     ),
-                    InkWell(
-                      onTap: () => programPvd.editSegmentedCentralLocal(1),
-                      borderRadius: BorderRadius.circular(18),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: !isCentral ? Colors.white : Colors.transparent,
-                          borderRadius: BorderRadius.circular(18),
-                          boxShadow: !isCentral
-                              ? [BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 4)]
-                              : null,
-                        ),
-                        child: Text(
-                          "Local Plot Injection",
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: !isCentral ? FontWeight.bold : FontWeight.w500,
-                            color: !isCentral ? const Color(0xFF0F172A) : const Color(0xFF64748B),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
 
-          // Sub-Header Controls (Enable Fertigation Checkbox & Recipe Selector)
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  Checkbox(
-                    value: isFertEnabled,
-                    activeColor: const Color(0xFF5B21B6),
-                    onChanged: (val) {
-                      programPvd.editGroupSiteInjector('applyFertilizer', val);
-                    },
-                  ),
-                  const Text(
-                    "Enable Fertigation Channel Injections",
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-                  ),
-                ],
-              ),
-              if (isFertEnabled && hasDosing)
-                Row(
-                  children: [
-                    Checkbox(
-                      value: currentDosing?['applyRecipe'] ?? false,
-                      activeColor: const Color(0xFF5B21B6),
-                      onChanged: (val) {
-                        programPvd.editGroupSiteInjector('applyRecipe', val);
-                      },
-                    ),
-                    const Text(
-                      "Preset Recipe",
-                      style: TextStyle(fontSize: 12, color: Color(0xFF475569)),
-                    ),
-                    const SizedBox(width: 8),
+                    // Central / Local Segmented Toggle
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      padding: const EdgeInsets.all(3),
                       decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        color: const Color(0xFFF1F5F9),
+                        borderRadius: BorderRadius.circular(20),
                       ),
                       child: Row(
-                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            programPvd.recipe.isNotEmpty ? programPvd.recipe[0]['recipeName'] ?? "Recipe Alpha" : "Standard Recipe",
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                          InkWell(
+                            onTap: () => programPvd.editSegmentedCentralLocal(0),
+                            borderRadius: BorderRadius.circular(18),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: isCentral ? Colors.white : Colors.transparent,
+                                borderRadius: BorderRadius.circular(18),
+                                boxShadow: isCentral
+                                    ? [BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 4)]
+                                    : null,
+                              ),
+                              child: Text(
+                                "Central Injection",
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: isCentral ? FontWeight.bold : FontWeight.w500,
+                                  color: isCentral ? const Color(0xFF0F172A) : const Color(0xFF64748B),
+                                ),
+                              ),
+                            ),
                           ),
-                          const SizedBox(width: 4),
-                          const Icon(Icons.keyboard_arrow_down, size: 16, color: Color(0xFF64748B)),
+                          InkWell(
+                            onTap: () => programPvd.editSegmentedCentralLocal(1),
+                            borderRadius: BorderRadius.circular(18),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: !isCentral ? Colors.white : Colors.transparent,
+                                borderRadius: BorderRadius.circular(18),
+                                boxShadow: !isCentral
+                                    ? [BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 4)]
+                                    : null,
+                              ),
+                              child: Text(
+                                "Local Plot Injection",
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: !isCentral ? FontWeight.bold : FontWeight.w500,
+                                  color: !isCentral ? const Color(0xFF0F172A) : const Color(0xFF64748B),
+                                ),
+                              ),
+                            ),
+                          ),
                         ],
                       ),
                     ),
                   ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF5F3FF),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(Icons.science_outlined, color: Color(0xFF7C3AED), size: 20),
+                        ),
+                        const SizedBox(width: 12),
+                        const Expanded(
+                          child: Text(
+                            "FERTIGATION INJECTION SITE",
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF0F172A),
+                              letterSpacing: 0.5,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Row(
+                          children: [
+                            InkWell(
+                              onTap: () => programPvd.editSegmentedCentralLocal(0),
+                              borderRadius: BorderRadius.circular(18),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: isCentral ? Colors.white : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(18),
+                                  boxShadow: isCentral
+                                      ? [BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 4)]
+                                      : null,
+                                ),
+                                child: Text(
+                                  "Central Injection",
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: isCentral ? FontWeight.bold : FontWeight.w500,
+                                    color: isCentral ? const Color(0xFF0F172A) : const Color(0xFF64748B),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            InkWell(
+                              onTap: () => programPvd.editSegmentedCentralLocal(1),
+                              borderRadius: BorderRadius.circular(18),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: !isCentral ? Colors.white : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(18),
+                                  boxShadow: !isCentral
+                                      ? [BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 4)]
+                                      : null,
+                                ),
+                                child: Text(
+                                  "Local Plot Injection",
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: !isCentral ? FontWeight.bold : FontWeight.w500,
+                                    color: !isCentral ? const Color(0xFF0F172A) : const Color(0xFF64748B),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-            ],
-          ),
+          const SizedBox(height: 20),
+
+          // Sub-Header Controls (Enable Fertigation Checkbox & Recipe Selector)
+          isWide
+              ? Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      children: [
+                        Checkbox(
+                          value: isFertEnabled,
+                          activeColor: const Color(0xFF5B21B6),
+                          onChanged: (val) {
+                            programPvd.editGroupSiteInjector('applyFertilizer', val);
+                          },
+                        ),
+                        const Text(
+                          "Enable Fertigation Channel Injections",
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                        ),
+                      ],
+                    ),
+                    if (isFertEnabled && hasDosing)
+                      Row(
+                        children: [
+                          Checkbox(
+                            value: currentDosing?['applyRecipe'] ?? false,
+                            activeColor: const Color(0xFF5B21B6),
+                            onChanged: (val) {
+                              programPvd.editGroupSiteInjector('applyRecipe', val);
+                            },
+                          ),
+                          const Text(
+                            "Preset Recipe",
+                            style: TextStyle(fontSize: 12, color: Color(0xFF475569)),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: const Color(0xFFE2E8F0)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  programPvd.recipe.isNotEmpty ? programPvd.recipe[0]['recipeName'] ?? "Recipe Alpha" : "Standard Recipe",
+                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                                ),
+                                const SizedBox(width: 4),
+                                const Icon(Icons.keyboard_arrow_down, size: 16, color: Color(0xFF64748B)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Checkbox(
+                          value: isFertEnabled,
+                          activeColor: const Color(0xFF5B21B6),
+                          onChanged: (val) {
+                            programPvd.editGroupSiteInjector('applyFertilizer', val);
+                          },
+                        ),
+                        const Expanded(
+                          child: Text(
+                            "Enable Fertigation Channel Injections",
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (isFertEnabled && hasDosing) ...[
+                      const SizedBox(height: 8),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            Checkbox(
+                              value: currentDosing?['applyRecipe'] ?? false,
+                              activeColor: const Color(0xFF5B21B6),
+                              onChanged: (val) {
+                                programPvd.editGroupSiteInjector('applyRecipe', val);
+                              },
+                            ),
+                            const Text(
+                              "Preset Recipe",
+                              style: TextStyle(fontSize: 12, color: Color(0xFF475569)),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: const Color(0xFFE2E8F0)),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    programPvd.recipe.isNotEmpty ? programPvd.recipe[0]['recipeName'] ?? "Recipe Alpha" : "Standard Recipe",
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  const Icon(Icons.keyboard_arrow_down, size: 16, color: Color(0xFF64748B)),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
           const SizedBox(height: 16),
 
           // Channels Table Container
@@ -760,52 +913,58 @@ class _WaterAndFertilizerScreenState extends State<WaterAndFertilizerScreen> {
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: const Color(0xFFE2E8F0)),
               ),
-              child: Column(
-                children: [
-                  // Table Header
-                  const Row(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  width: 550,
+                  child: Column(
                     children: [
-                      Expanded(
-                        child: Text(
-                          "CHANNEL",
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.8),
-                        ),
+                      // Table Header
+                      const Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              "CHANNEL",
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.8),
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              "METHOD",
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.8),
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              "VALVE / VALUE",
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.8),
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              "SUPPLY VALVE",
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.8),
+                            ),
+                          ),
+                        ],
                       ),
-                      Expanded(
-                        child: Text(
-                          "METHOD",
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.8),
-                        ),
-                      ),
-                      Expanded(
-                        child: Text(
-                          "VALVE / VALUE",
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.8),
-                        ),
-                      ),
-                      Expanded(
-                        child: Text(
-                          "SUPPLY VALVE",
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.8),
-                        ),
+                      const SizedBox(height: 12),
+                      const Divider(height: 1, color: Color(0xFFE2E8F0)),
+                      const SizedBox(height: 12),
+
+                      // Table Rows
+                      ListView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: (currentDosing['fertilizer'] as List? ?? []).length,
+                        itemBuilder: (context, idx) {
+                          final fertItem = currentDosing['fertilizer'][idx];
+                          return _buildChannelRow(idx, fertItem, dosingKey, programPvd, overAllPvd);
+                        },
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  const Divider(height: 1, color: Color(0xFFE2E8F0)),
-                  const SizedBox(height: 12),
-
-                  // Table Rows
-                  ListView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: (currentDosing['fertilizer'] as List? ?? []).length,
-                    itemBuilder: (context, idx) {
-                      final fertItem = currentDosing['fertilizer'][idx];
-                      return _buildChannelRow(idx, fertItem, dosingKey, programPvd, overAllPvd);
-                    },
-                  ),
-                ],
+                ),
               ),
             ),
           ],

@@ -25,7 +25,7 @@ class _EcPhInConstantState extends State<EcPhInConstant> {
     double minWidth = (cellWidth * 2) + (widget.constPvd.defaultEcPhSetting.length * cellWidth) + 50;
 
     return DataTable2(
-      dataRowHeight: 88.0,
+      dataRowHeight: 96.0,
       headingRowHeight: 44.0,
       headingRowColor: WidgetStatePropertyAll(colorScheme.surfaceContainerLow),
       border: TableBorder.all(

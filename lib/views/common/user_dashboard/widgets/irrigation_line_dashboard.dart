@@ -1070,11 +1070,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     final loggedInUser = userProvider.loggedInUser;
     final viewedCustomer = userProvider.viewedCustomer;
 
-    // Display Back button when Dealer or Admin is viewing a customer dashboard
-    final bool showBackButton = (loggedInUser.role == UserRole.admin ||
-            loggedInUser.role == UserRole.dealer ||
-            viewedCustomer != null) &&
-        (viewedCustomer != null || loggedInUser.role != UserRole.customer);
+    // Display Back button when viewing a customer or sub-user dashboard in hierarchical navigation
+    final bool showBackButton = userProvider.viewedCustomer != null;
 
     final vm = widget.viewModel;
     final siteList = vm.mySiteList.data;
