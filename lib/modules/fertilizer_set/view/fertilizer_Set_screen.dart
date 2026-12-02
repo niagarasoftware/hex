@@ -113,12 +113,9 @@ class _FertilizerSetScreenState extends State<FertilizerSetScreen> {
               body: SafeArea(
                 child: Padding(
                     padding: const EdgeInsets.all(8.0),
-                    child: SizedBox(
-                      width: MediaQuery.of(context).size.width,
-                      height: MediaQuery.of(context).size.height,
-                      child: SingleChildScrollView(
-                        child: Column(
-                          children: [
+                    child: SingleChildScrollView(
+                      child: Column(
+                        children: [
                             const SizedBox(height: 10,),
                             getFertilizerSiteTab(),
                             addDeleteSelect(),
@@ -257,7 +254,6 @@ class _FertilizerSetScreenState extends State<FertilizerSetScreen> {
                           ],
                         ),
                       ),
-                    )
                 ),
               ),
             );

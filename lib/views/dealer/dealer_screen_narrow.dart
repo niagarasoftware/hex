@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../Screens/common/dealer_dashboard/dealer_dashboard_page.dart';
 import '../../Widgets/user_account_menu.dart';
 import '../../flavors.dart';
 import '../../layouts/layout_selector.dart';
@@ -46,7 +47,7 @@ class DealerScreenNarrow extends StatelessWidget {
       body: IndexedStack(
         index: viewModel.selectedIndex,
         children: const [
-          DashboardLayoutSelector(userRole: UserRole.dealer),
+          DealerDashboardPage(userRole: UserRole.dealer),
           ProductInventory(),
         ],
       ),

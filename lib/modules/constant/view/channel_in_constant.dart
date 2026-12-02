@@ -32,7 +32,7 @@ class _ChannelInConstantState extends State<ChannelInConstant> {
     double minWidth = (cellWidth * 4) + (settingLength * cellWidth) + 50;
 
     return DataTable2(
-      dataRowHeight: 64.0,
+      dataRowHeight: 76.0,
       headingRowHeight: 44.0,
       headingRowColor: WidgetStatePropertyAll(colorScheme.surfaceContainerLow),
       border: TableBorder.all(
