@@ -21,6 +21,7 @@ import '../../../utils/network_utils.dart';
 import '../../SystemDefinitions/widgets/custom_snack_bar.dart';
 import '../repository/irrigation_program_repo.dart';
 import '../widgets/progress_dialog_ecogem.dart';
+import '../widgets/irrigation_program_mobile_wrapper.dart';
 import 'alarm_screen.dart';
 import 'conditions_screen.dart';
 import 'done_screen.dart';
@@ -656,88 +657,135 @@ class _IrrigationProgramState extends State<IrrigationProgram> with SingleTicker
           backgroundColor: const Color(0xFFF8FAFC),
           body: Column(
             children: [
-              // Header
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                color: Colors.white,
-                child: Row(
-                  children: [
-                    InkWell(
-                      onTap: () {
-                        mainProvider.programLibraryData(widget.customerId, widget.controllerId);
-                        Navigator.pop(context);
-                      },
-                      borderRadius: BorderRadius.circular(20),
-                      child: Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF1F5F9),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(Icons.arrow_back, size: 18, color: Color(0xFF1E293B)),
-                      ),
+              // Responsive Header
+              LayoutBuilder(
+                builder: (context, headerConstraints) {
+                  final isMobileHeader = headerConstraints.maxWidth < 600;
+
+                  return Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isMobileHeader ? 12 : 20,
+                      vertical: isMobileHeader ? 8 : 12,
                     ),
-                    const SizedBox(width: 12),
-                    Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: primaryPurple,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Icon(Icons.water_drop, color: Colors.white, size: 20),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            programName,
-                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-                          ),
-                          Text(
-                            '$sequenceLength Segments · Priority: $priority',
-                            style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Row(
+                    color: Colors.white,
+                    child: Row(
                       children: [
-                        OutlinedButton.icon(
-                          onPressed: _isSavingProgram ? null : () => _saveAndSendProgram(context, isSend: false),
-                          style: OutlinedButton.styleFrom(
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        InkWell(
+                          onTap: () {
+                            mainProvider.programLibraryData(widget.customerId, widget.controllerId);
+                            Navigator.pop(context);
+                          },
+                          borderRadius: BorderRadius.circular(20),
+                          child: Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFF1F5F9),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.arrow_back, size: 18, color: Color(0xFF1E293B)),
                           ),
-                          icon: const Icon(Icons.save_outlined, size: 16),
-                          label: const Text("Save"),
                         ),
                         const SizedBox(width: 8),
-                        FilledButton.icon(
-                          onPressed: _isSavingProgram ? null : () => _saveAndSendProgram(context, isSend: true),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: primaryPurple,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                        Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            color: primaryPurple,
+                            borderRadius: BorderRadius.circular(8),
                           ),
-                          icon: _isSavingProgram
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                )
-                              : const Icon(Icons.send_rounded, size: 16, color: Colors.white),
-                          label: Text(
-                            _isSavingProgram ? "Sending..." : "Save & Send",
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                          child: const Icon(Icons.water_drop, color: Colors.white, size: 18),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                programName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: isMobileHeader ? 15 : 18,
+                                  fontWeight: FontWeight.bold,
+                                  color: const Color(0xFF0F172A),
+                                ),
+                              ),
+                              Text(
+                                '$sequenceLength Segments · Priority: $priority',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: isMobileHeader ? 11 : 12,
+                                  color: const Color(0xFF64748B),
+                                ),
+                              ),
+                            ],
                           ),
+                        ),
+                        const SizedBox(width: 6),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            OutlinedButton(
+                              onPressed: _isSavingProgram ? null : () => _saveAndSendProgram(context, isSend: false),
+                              style: OutlinedButton.styleFrom(
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: isMobileHeader ? 10 : 14,
+                                  vertical: isMobileHeader ? 6 : 10,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.save_outlined, size: 16),
+                                  if (!isMobileHeader) ...[
+                                    const SizedBox(width: 4),
+                                    const Text("Save"),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            FilledButton(
+                              onPressed: _isSavingProgram ? null : () => _saveAndSendProgram(context, isSend: true),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: primaryPurple,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: isMobileHeader ? 12 : 16,
+                                  vertical: isMobileHeader ? 6 : 10,
+                                ),
+                              ),
+                              child: _isSavingProgram
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                    )
+                                  : Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(Icons.send_rounded, size: 16, color: Colors.white),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          isMobileHeader ? "Send" : "Save & Send",
+                                          style: TextStyle(
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: isMobileHeader ? 12 : 13,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
-                  ],
-                ),
+                  );
+                },
               ),
               const Divider(height: 1, color: Color(0xFFE2E8F0)),
 
@@ -823,70 +871,88 @@ class _IrrigationProgramState extends State<IrrigationProgram> with SingleTicker
               ),
 
               // Bottom Navigation Bar
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    if (mainProvider.selectedTabIndex > 0)
-                      TextButton.icon(
-                        onPressed: _navigateToPreviousTab,
-                        icon: const Icon(Icons.arrow_back, size: 16, color: Color(0xFF475569)),
-                        label: const Text(
-                          "Previous Step",
-                          style: TextStyle(color: Color(0xFF475569), fontWeight: FontWeight.w600, fontSize: 13),
-                        ),
-                      )
-                    else
-                      const SizedBox(width: 110),
+              LayoutBuilder(
+                builder: (context, navConstraints) {
+                  final isMobileNav = navConstraints.maxWidth < 600;
 
-                    // Pagination Dots
-                    Row(
-                      children: List.generate(labels.length, (i) {
-                        return AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          margin: const EdgeInsets.symmetric(horizontal: 3),
-                          width: i == mainProvider.selectedTabIndex ? 20 : 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            color: i == mainProvider.selectedTabIndex ? primaryPurple : const Color(0xFFCBD5E1),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                        );
-                      }),
+                  return Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isMobileNav ? 12 : 24,
+                      vertical: isMobileNav ? 8 : 12,
                     ),
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        if (mainProvider.selectedTabIndex > 0)
+                          TextButton.icon(
+                            onPressed: _navigateToPreviousTab,
+                            icon: const Icon(Icons.arrow_back, size: 16, color: Color(0xFF475569)),
+                            label: Text(
+                              isMobileNav ? "Prev" : "Previous Step",
+                              style: const TextStyle(color: Color(0xFF475569), fontWeight: FontWeight.w600, fontSize: 13),
+                            ),
+                          )
+                        else
+                          SizedBox(width: isMobileNav ? 40 : 110),
 
-                    if (mainProvider.selectedTabIndex < labels.length - 1)
-                      FilledButton.icon(
-                        onPressed: () {
-                          final nextIndex = _tabController.index + 1;
-                          final mainProvider = Provider.of<IrrigationProgramMainProvider>(context, listen: false);
-                          if (_tabController.index == 0 &&
-                              mainProvider.irrigationLine!.sequence.any((element) => element['valve'].isEmpty)) {
-                            _showSequenceWarning(mainProvider);
-                          } else if (_validateBeforeGoingTo(nextIndex, mainProvider)) {
-                            _navigateToNextTab();
-                          }
-                        },
-                        style: FilledButton.styleFrom(
-                          backgroundColor: primaryPurple,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                        // Pagination Dots
+                        Flexible(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: List.generate(labels.length, (i) {
+                                return AnimatedContainer(
+                                  duration: const Duration(milliseconds: 200),
+                                  margin: EdgeInsets.symmetric(horizontal: isMobileNav ? 2 : 3),
+                                  width: i == mainProvider.selectedTabIndex ? (isMobileNav ? 16 : 20) : (isMobileNav ? 5 : 7),
+                                  height: isMobileNav ? 5 : 7,
+                                  decoration: BoxDecoration(
+                                    color: i == mainProvider.selectedTabIndex ? primaryPurple : const Color(0xFFCBD5E1),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                );
+                              }),
+                            ),
+                          ),
                         ),
-                        label: const Text(
-                          "Next Step",
-                          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
-                        ),
-                        icon: const Icon(Icons.arrow_forward, size: 16, color: Colors.white),
-                      )
-                    else
-                      const SizedBox(width: 110),
-                  ],
-                ),
+
+                        if (mainProvider.selectedTabIndex < labels.length - 1)
+                          FilledButton.icon(
+                            onPressed: () {
+                              final nextIndex = _tabController.index + 1;
+                              final mainProvider = Provider.of<IrrigationProgramMainProvider>(context, listen: false);
+                              if (_tabController.index == 0 &&
+                                  mainProvider.irrigationLine!.sequence.any((element) => element['valve'].isEmpty)) {
+                                _showSequenceWarning(mainProvider);
+                              } else if (_validateBeforeGoingTo(nextIndex, mainProvider)) {
+                                _navigateToNextTab();
+                              }
+                            },
+                            style: FilledButton.styleFrom(
+                              backgroundColor: primaryPurple,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              padding: EdgeInsets.symmetric(
+                                horizontal: isMobileNav ? 12 : 18,
+                                vertical: isMobileNav ? 8 : 10,
+                              ),
+                            ),
+                            label: Text(
+                              isMobileNav ? "Next" : "Next Step",
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                            ),
+                            icon: const Icon(Icons.arrow_forward, size: 16, color: Colors.white),
+                          )
+                        else
+                          SizedBox(width: isMobileNav ? 40 : 110),
+                      ],
+                    ),
+                  );
+                },
               ),
             ],
           ),
@@ -1035,49 +1101,56 @@ class _IrrigationProgramState extends State<IrrigationProgram> with SingleTicker
     }
 
     final label = labels[index];
+    Widget tabWidget;
 
     switch (label) {
       case 'Sequence':
-        return SequenceScreen(
+        tabWidget = SequenceScreen(
           userId: widget.customerId,
           controllerId: widget.controllerId,
           serialNumber: widget.serialNumber,
           deviceId: widget.deviceId,
           modelId: widget.modelId,
         );
+        break;
       case 'Schedule':
-        return ScheduleScreen(
+        tabWidget = ScheduleScreen(
           serialNumber: widget.serialNumber,
           modelId: widget.modelId,
         );
+        break;
       case 'Conditions':
-        return ConditionsScreen(
+        tabWidget = ConditionsScreen(
           userId: widget.userId,
           controllerId: widget.controllerId,
           serialNumber: widget.serialNumber,
           deviceId: widget.deviceId,
           customerId: widget.customerId,
         );
+        break;
       case 'Selection':
-        return SelectionScreen(
+        tabWidget = SelectionScreen(
           modelId: widget.modelId,
           nodeList: widget.nodeList,
         );
+        break;
       case 'Water & Fert':
       case 'Settings':
-        return WaterAndFertilizerScreen(
+        tabWidget = WaterAndFertilizerScreen(
           userId: widget.customerId,
           controllerId: widget.controllerId,
           serialNumber: widget.serialNumber,
           isIrrigationProgram: isIrrigationProgram,
           modelId: widget.modelId,
         );
+        break;
       case 'Alarm':
-        return AlarmScreen(
+        tabWidget = AlarmScreen(
           modelId: widget.modelId,
         );
+        break;
       case 'Additional':
-        return AdditionalDataScreen(
+        tabWidget = AdditionalDataScreen(
           userId: widget.userId,
           controllerId: widget.controllerId,
           deviceId: widget.deviceId,
@@ -1093,8 +1166,9 @@ class _IrrigationProgramState extends State<IrrigationProgram> with SingleTicker
           deviceName: widget.deviceName,
           categoryName: widget.categoryName,
         );
+        break;
       case 'Preview':
-        return PreviewScreen(
+        tabWidget = PreviewScreen(
           userId: widget.userId,
           controllerId: widget.controllerId,
           deviceId: widget.deviceId,
@@ -1109,9 +1183,15 @@ class _IrrigationProgramState extends State<IrrigationProgram> with SingleTicker
           deviceName: widget.deviceName,
           categoryName: widget.categoryName,
         );
+        break;
       default:
-        return const SizedBox();
+        tabWidget = const SizedBox();
+        break;
     }
+
+    return IrrigationProgramMobileWrapper(
+      child: tabWidget,
+    );
   }
 
   Widget _buildActionButton({
