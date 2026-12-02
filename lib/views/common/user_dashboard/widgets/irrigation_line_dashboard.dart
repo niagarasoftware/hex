@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -3365,8 +3365,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         ),
         const SizedBox(height: 10),
         ScrollConfiguration(
-          behavior:
-              ScrollConfiguration.of(context).copyWith(scrollbars: false),
+          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(),
@@ -5175,7 +5174,9 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           // Main valve
           _buildSensorDataRow(
             label: 'Main valve',
-            onTap: mv != null ? () => _showMainValveSensorsDialog(context, mv) : null,
+            onTap: mv != null
+                ? () => _showMainValveSensorsDialog(context, mv)
+                : null,
             valueWidget: Text(
               isMvOpen
                   ? 'Open · 100%'
@@ -5195,7 +5196,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           _buildSensorDataRow(
             label: 'Water meter',
             onTap: lineWaterMeter != null
-                ? () => _showSensorDialog(context, lineWaterMeter, 'Water Meter')
+                ? () =>
+                    _showSensorDialog(context, lineWaterMeter, 'Water Meter')
                 : null,
             valueWidget: Text(
               waterMeterStr.isNotEmpty ? waterMeterStr : '42 L/min · 756 L',
@@ -12970,8 +12972,21 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
   // -------------------------------------------------------------
 
   static const List<String> _pumpExcludedResetReasons = [
-    '3', '4', '5', '6', '21', '22', '23', '24',
-    '25', '26', '27', '28', '29', '30', '31',
+    '3',
+    '4',
+    '5',
+    '6',
+    '21',
+    '22',
+    '23',
+    '24',
+    '25',
+    '26',
+    '27',
+    '28',
+    '29',
+    '30',
+    '31',
   ];
 
   bool _valveHasAnySensor(ValveModel valve) {
@@ -13431,13 +13446,14 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                 }
 
                 final hasVoltage = pump.voltage.isNotEmpty;
-                final voltages = hasVoltage ? pump.voltage.split('_') : <String>[];
-                final currents = hasVoltage ? pump.current.split('_') : <String>[];
+                final voltages =
+                    hasVoltage ? pump.voltage.split('_') : <String>[];
+                final currents =
+                    hasVoltage ? pump.current.split('_') : <String>[];
                 final List<String> columns = ['-', '-', '-'];
                 if (hasVoltage) {
                   for (final pair in currents) {
-                    final parts =
-                        pair.trim().replaceAll('"', '').split(':');
+                    final parts = pair.trim().replaceAll('"', '').split(':');
                     if (parts.length == 2) {
                       final idx = int.tryParse(parts[0].trim());
                       if (idx != null && idx >= 1 && idx <= columns.length) {
@@ -13494,8 +13510,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                               vertical: 8, horizontal: 4),
                           decoration: BoxDecoration(
                             color: bgColor,
-                            border:
-                                Border.all(color: borderColor, width: 0.7),
+                            border: Border.all(color: borderColor, width: 0.7),
                             borderRadius: BorderRadius.circular(4),
                           ),
                           child: Text(
@@ -13592,8 +13607,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                                   .contains(pump.reason))
                                 TextButton(
                                   style: TextButton.styleFrom(
-                                    backgroundColor:
-                                        Colors.redAccent.shade200,
+                                    backgroundColor: Colors.redAccent.shade200,
                                     padding: const EdgeInsets.symmetric(
                                         horizontal: 10, vertical: 4),
                                     minimumSize: Size.zero,
@@ -13614,10 +13628,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                                       '${pump.name} Reset Manually',
                                       payLoadFinal,
                                     );
-                                    GlobalSnackBar.show(
-                                        context,
-                                        'Reset comment sent successfully',
-                                        200);
+                                    GlobalSnackBar.show(context,
+                                        'Reset comment sent successfully', 200);
                                     Navigator.of(dialogCtx).pop();
                                   },
                                   child: const Text(
@@ -13639,11 +13651,11 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                                 voltages.take(3).toList(), ['RY', 'YB', 'BR']),
                           ] else ...[
                             if (voltages.length >= 6) ...[
-                              buildRowBoxes(voltages.sublist(0, 3),
-                                  ['RN', 'YN', 'BN']),
+                              buildRowBoxes(
+                                  voltages.sublist(0, 3), ['RN', 'YN', 'BN']),
                               const SizedBox(height: 6),
-                              buildRowBoxes(voltages.sublist(3, 6),
-                                  ['RY', 'YB', 'BR']),
+                              buildRowBoxes(
+                                  voltages.sublist(3, 6), ['RY', 'YB', 'BR']),
                             ] else ...[
                               buildRowBoxes(voltages.take(3).toList(),
                                   ['RN', 'YN', 'BN']),
@@ -13728,10 +13740,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                                   '${pump.name} Stop Manually',
                                   payLoadFinal,
                                 );
-                                GlobalSnackBar.show(
-                                    context,
-                                    'Pump stop comment sent successfully',
-                                    200);
+                                GlobalSnackBar.show(context,
+                                    'Pump stop comment sent successfully', 200);
                                 Navigator.of(dialogCtx).pop();
                               },
                               child: const Text('Stop Manually'),
