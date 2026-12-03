@@ -38,6 +38,7 @@ import 'connection.dart';
 import 'draw_your_site.dart';
 import 'site_configure.dart';
 import 'utils/config_maker_colors.dart';
+import '../../../providers/theme_provider.dart';
 
 class ConfigWebView extends StatefulWidget {
   List<DeviceModel> listOfDevices;
@@ -368,10 +369,12 @@ class _ConfigWebViewState extends State<ConfigWebView> {
           _buildMqttChip(),
           const Spacer(),
           Tooltip(
-            message: isDark ? 'Dark Mode' : 'Light Mode',
+            message: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
             child: InkWell(
               borderRadius: BorderRadius.circular(8),
-              onTap: () {},
+              onTap: () {
+                context.read<ThemeProvider>().toggleTheme();
+              },
               child: Padding(
                 padding: const EdgeInsets.all(6),
                 child: Icon(
