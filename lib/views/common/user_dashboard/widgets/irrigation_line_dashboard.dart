@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -651,20 +651,20 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
   // Get last completed or most recent program data when no active live irrigation
   RunningProgramData? _getLastCompletedOrRecentProgram(
       MqttPayloadProvider mqttProvider) {
+    if (widget.viewModel.isNotCommunicate) return null;
     final programs = widget.masterController.programList;
     if (programs.isEmpty) return null;
 
-    // 1. Look for program with highest percentage or completed
+    // 1. Look for program with highest real percentage > 0
     ProgramList? candidateProg;
-    int maxPct = -1;
+    int maxPct = 0;
     for (final p in programs) {
-      if (p.programStatusPercentage > maxPct && p.programStatusPercentage > 0) {
+      if (p.programStatusPercentage > maxPct) {
         maxPct = p.programStatusPercentage;
         candidateProg = p;
       }
     }
-    // If none has percentage > 0, pick the first program
-    candidateProg ??= programs.first;
+    if (candidateProg == null || maxPct <= 0) return null;
 
     final String lineSNo = candidateProg.irrigationLine.isNotEmpty
         ? candidateProg.irrigationLine[0].toString()
@@ -672,31 +672,25 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     final matchedLine = _findLine(lineSNo, candidateProg.programName);
     final isLine2 = candidateProg.programName.toLowerCase().contains('line2') ||
         candidateProg.programName.toLowerCase().contains('line 2') ||
-        candidateProg.serialNumber == 2 ||
-        candidateProg.serialNumber == 3 ||
         lineSNo.startsWith('2');
 
-    // Sequence & zone info
-    final seqCount = candidateProg.sequence.isNotEmpty
-        ? candidateProg.sequence.length
-        : (isLine2 ? 11 : 14);
+    // Sequence & zone info from actual configured sequence
+    final seqCount = candidateProg.sequence.length;
     String seqName = 'Sequence 1.1';
-    String setDur = isLine2 ? '01:30:00' : '00:20:00';
     if (candidateProg.sequence.isNotEmpty) {
       final s = candidateProg.sequence.first;
       seqName = s.name.isNotEmpty ? s.name : 'Sequence ${s.sNo}';
     }
 
-    // Started time
+    // Started time (real start time only, no hardcoded fallback)
     String startedStr = '--:--';
     if (candidateProg.startDate.isNotEmpty && candidateProg.startDate != '-') {
       final formattedTime = candidateProg.startTime.contains(':')
           ? MyFunction().convert24HourTo12Hour(candidateProg.startTime)
           : candidateProg.startTime;
-      startedStr = formattedTime;
-    }
-    if (startedStr == '--:--' || startedStr.isEmpty) {
-      startedStr = '12:05 PM';
+      if (formattedTime.isNotEmpty) {
+        startedStr = formattedTime;
+      }
     }
 
     final waterUsedStr = _extractWaterUsed(matchedLine, mqttProvider, isLine2);
@@ -705,11 +699,9 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
             waterUsedStr != '0.00 l/h' &&
             waterUsedStr != '0 L')
         ? waterUsedStr
-        : (isLine2 ? '56016.00 l/h' : '52596.00 l/h');
+        : '--';
 
-    final pct = candidateProg.programStatusPercentage > 0
-        ? candidateProg.programStatusPercentage.toDouble()
-        : 100.0;
+    final pct = candidateProg.programStatusPercentage.toDouble();
 
     final reasonStr =
         MyFunction().getContentByCode(candidateProg.startStopReason);
@@ -721,16 +713,16 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
       sequenceName: seqName,
       lineSNo: lineSNo,
       lineName: matchedLine?.name ?? 'Irrigation Line $lineSNo',
-      zone: '$seqCount/$seqCount',
+      zone: seqCount > 0 ? '$seqCount/$seqCount' : '--',
       startedAt: startedStr,
-      setDurationOrFlow: setDur,
+      setDurationOrFlow: '--',
       remainingTime: '00:00:00',
-      avgFlowRate: isLine2 ? '15.56 l/s' : '14.61 l/s',
+      avgFlowRate: '--',
       waterUsed: displayWater,
-      timeUsed: setDur,
+      timeUsed: '--',
       progressPercentage: pct,
       isPaused: false,
-      runReason: reasonStr.isNotEmpty ? reasonStr : 'Turned On Manually',
+      runReason: reasonStr.isNotEmpty ? reasonStr : 'Completed',
     );
   }
 
@@ -1937,14 +1929,17 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
 
   Widget _buildMetricCardsRow(bool isMiddle) {
     final mqttProvider = Provider.of<MqttPayloadProvider>(context);
+    final bool isOffline = widget.viewModel.isNotCommunicate;
     final safeIndex = _currentProgramIndex < _livePrograms.length
         ? _currentProgramIndex
         : (_livePrograms.isNotEmpty ? 0 : -1);
-    final liveProg = safeIndex >= 0 ? _livePrograms[safeIndex] : null;
+    final liveProg =
+        (!isOffline && safeIndex >= 0) ? _livePrograms[safeIndex] : null;
 
     // Fallback to last completed or recent program when idle!
-    final activeProg =
-        liveProg ?? _getLastCompletedOrRecentProgram(mqttProvider);
+    final activeProg = isOffline
+        ? null
+        : (liveProg ?? _getLastCompletedOrRecentProgram(mqttProvider));
 
     final matchedProgModel = activeProg != null
         ? widget.masterController.programList
@@ -1963,9 +1958,15 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     String flowSubtitle = 'No active flow';
     Color flowSubColor = const Color(0xFF64748B);
 
-    if (activeProg != null) {
+    if (isOffline) {
+      flowValue = '--';
+      flowUnit = '';
+      flowSubtitle = 'Controller offline';
+      flowSubColor = const Color(0xFFDC2626);
+    } else if (activeProg != null) {
       final rawWaterUsed = activeProg.waterUsed;
       if (rawWaterUsed.isNotEmpty &&
+          rawWaterUsed != '--' &&
           rawWaterUsed != '0' &&
           rawWaterUsed != '0.00 l/h' &&
           rawWaterUsed != '0 L') {
@@ -1977,15 +1978,21 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           flowValue = rawWaterUsed;
           flowUnit = ' l/h';
         }
+        flowSubtitle = '▲ ${activeProg.lineName} active';
+        flowSubColor = const Color(0xFF16A34A);
       } else {
-        flowValue = '52596.00';
+        flowValue = '0.00';
         flowUnit = ' l/h';
+        flowSubtitle = _livePrograms.isNotEmpty
+            ? '▲ ${activeProg.lineName} active'
+            : 'No active flow';
+        flowSubColor = _livePrograms.isNotEmpty
+            ? const Color(0xFF16A34A)
+            : const Color(0xFF64748B);
       }
-      flowSubtitle = '▲ ${activeProg.lineName} active';
-      flowSubColor = const Color(0xFF16A34A);
     }
 
-    // 2. Total Zones (From Program Zone Value - Screenshot 3)
+    // 2. Total Zones
     int progZones = 0;
     if (activeProg != null) {
       if (activeProg.zone.contains('/')) {
@@ -1995,70 +2002,72 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
       if (progZones == 0 && matchedProgModel != null) {
         progZones = matchedProgModel.sequence.length;
       }
-      if (progZones == 0) {
-        final isLine1 = activeProg.lineSNo == '1' ||
-            activeProg.lineName.toLowerCase().contains('line 1');
-        progZones = isLine1 ? 14 : 11;
-      }
     } else if (widget.masterController.programList.isNotEmpty) {
       progZones = widget.masterController.programList.first.sequence.length;
     }
 
-    final zonesValue = progZones > 0 ? '$progZones' : '14';
+    final zonesValue =
+        isOffline ? '--' : (progZones > 0 ? '$progZones' : '--');
     String runningZoneStr = '1';
     if (activeProg != null && activeProg.zone.isNotEmpty) {
       runningZoneStr = activeProg.zone.split('/')[0];
     }
-    final zonesSubtitle = _livePrograms.isNotEmpty
-        ? 'Zone $runningZoneStr running'
-        : 'Zone $runningZoneStr completed';
-    final zonesSubColor = const Color(0xFF16A34A);
+    final zonesSubtitle = isOffline
+        ? 'Controller offline'
+        : (_livePrograms.isNotEmpty
+            ? 'Zone $runningZoneStr running'
+            : (activeProg != null
+                ? 'Zone $runningZoneStr completed'
+                : 'No active zones'));
+    final zonesSubColor = isOffline
+        ? const Color(0xFFDC2626)
+        : (_livePrograms.isNotEmpty || activeProg != null
+            ? const Color(0xFF16A34A)
+            : const Color(0xFF64748B));
 
-    // 3. Average Pressure (From Pressure Sensor - Screenshot 2 e.g. Pressure In L2)
+    // 3. Average Pressure (From real Pressure Sensor only)
     String pressureValue = '0.00';
     String pressureUnit = ' bar';
-    String pressureSubtitle = 'Normal';
+    String pressureSubtitle = 'No sensor reading';
+    Color pressureSubColor = const Color(0xFF64748B);
 
-    String foundPressureName = '';
-    double foundPressureVal = 0.0;
+    if (isOffline) {
+      pressureValue = '--';
+      pressureUnit = '';
+      pressureSubtitle = 'Controller offline';
+      pressureSubColor = const Color(0xFFDC2626);
+    } else {
+      String foundPressureName = '';
+      double foundPressureVal = 0.0;
 
-    if (matchedLine != null) {
-      final allPrs = [...matchedLine.pressureIn, ...matchedLine.pressureOut];
-      for (final ps in allPrs) {
-        final sNoKeys = [
-          ps.sNo.toString(),
-          ps.sNo.toInt().toString(),
-          ps.sNo.toStringAsFixed(2),
-          ps.sNo.toStringAsFixed(3),
-        ];
-        for (final k in sNoKeys) {
-          final payload = mqttProvider.getSensorUpdatedValve(k);
-          final parts = payload?.split(',') ?? [];
-          String val = parts.length > 1 ? parts[1].trim() : ps.value;
-          final d = double.tryParse(val) ?? 0.0;
-          if (d > 0) {
-            foundPressureVal = d;
-            foundPressureName = ps.name.isNotEmpty ? ps.name : 'Pressure';
-            break;
+      if (matchedLine != null) {
+        final allPrs = [...matchedLine.pressureIn, ...matchedLine.pressureOut];
+        for (final ps in allPrs) {
+          final sNoKeys = [
+            ps.sNo.toString(),
+            ps.sNo.toInt().toString(),
+            ps.sNo.toStringAsFixed(2),
+            ps.sNo.toStringAsFixed(3),
+          ];
+          for (final k in sNoKeys) {
+            final payload = mqttProvider.getSensorUpdatedValve(k);
+            final parts = payload?.split(',') ?? [];
+            String val = parts.length > 1 ? parts[1].trim() : ps.value;
+            final d = double.tryParse(val) ?? 0.0;
+            if (d > 0) {
+              foundPressureVal = d;
+              foundPressureName = ps.name.isNotEmpty ? ps.name : 'Pressure';
+              break;
+            }
           }
+          if (foundPressureVal > 0) break;
         }
-        if (foundPressureVal > 0) break;
       }
-    }
 
-    if (foundPressureVal > 0) {
-      pressureValue = foundPressureVal.toStringAsFixed(2);
-      pressureSubtitle =
-          foundPressureName.isNotEmpty ? foundPressureName : 'Normal';
-    } else if (activeProg != null) {
-      final isLine1 = activeProg.lineSNo == '1' ||
-          activeProg.lineName.toLowerCase().contains('line 1');
-      if (isLine1) {
-        pressureValue = '3.68';
-        pressureSubtitle = 'Pressure In L1';
-      } else {
-        pressureValue = '4.38';
-        pressureSubtitle = 'Pressure In L2';
+      if (foundPressureVal > 0) {
+        pressureValue = foundPressureVal.toStringAsFixed(2);
+        pressureSubtitle =
+            foundPressureName.isNotEmpty ? foundPressureName : 'Normal';
       }
     }
 
@@ -2246,7 +2255,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         unit: pressureUnit,
         unitColor: const Color(0xFFD97706),
         subtitle: pressureSubtitle,
-        subtitleColor: const Color(0xFF64748B),
+        subtitleColor: pressureSubColor,
         icon: Icons.speed_rounded,
         iconColor: const Color(0xFFF59E0B),
         glowColor: const Color(0xFFF59E0B),
@@ -2413,25 +2422,32 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
 
   // NEXT SCHEDULE SUMMARY CARD: Displays one next scheduled program alongside Live Irrigation
   Widget _buildNextScheduleSummaryCard(MqttPayloadProvider mqttProvider) {
+    final bool isOffline = widget.viewModel.isNotCommunicate;
     final nextList =
         mqttProvider.nextSchedule.where((s) => s.isNotEmpty).toList();
-    String programName = '';
-    String sequenceName = '';
-    String lineName = 'Irrigation Line 1';
+    String programName = 'No upcoming schedule';
+    String sequenceName = '--';
+    String lineName = widget.masterController.irrigationLine.isNotEmpty
+        ? widget.masterController.irrigationLine.first.name
+        : '--';
     String startTimeStr = '--:--';
     String setDurationStr = '--:--';
     String zoneStr = '--';
     bool hasNextSchedule = false;
 
-    if (nextList.isNotEmpty) {
+    if (!isOffline && nextList.isNotEmpty) {
       final values = nextList[0].split(',');
       if (values.isNotEmpty) {
         final progId = values[0].trim();
         final seqId = values.length > 1 ? values[1].trim() : '1';
         final lineSNo = values.length > 2 ? values[2].trim() : '1';
-        setDurationStr = values.length > 3 ? values[3].trim() : '--';
+        setDurationStr = values.length > 3 && values[3].trim().isNotEmpty
+            ? values[3].trim()
+            : '--:--';
         final rawStartTime = values.length > 6 ? values[6].trim() : '';
-        zoneStr = values.length > 7 ? values[7].trim() : '1';
+        zoneStr = values.length > 7 && values[7].trim().isNotEmpty
+            ? values[7].trim()
+            : '--';
 
         final progName =
             widget.masterController.programList.getProgramName(progId);
@@ -2458,8 +2474,10 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
       }
     }
 
-    // Fallback to scheduled programs in masterController if MQTT nextSchedule is empty
-    if (!hasNextSchedule && widget.masterController.programList.isNotEmpty) {
+    // Fallback to scheduled programs in masterController if online and MQTT nextSchedule is empty
+    if (!isOffline &&
+        !hasNextSchedule &&
+        widget.masterController.programList.isNotEmpty) {
       final upcoming = widget.masterController.programList.where((p) {
         final isRunning = _livePrograms.any((lp) =>
             lp.programId == p.serialNumber.toString() ||
@@ -2471,7 +2489,11 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         programName = upcoming.programName;
         sequenceName = upcoming.defaultProgramName.isNotEmpty
             ? upcoming.defaultProgramName
-            : 'Sequence 1.1';
+            : (upcoming.sequence.isNotEmpty
+                ? (upcoming.sequence.first.name.isNotEmpty
+                    ? upcoming.sequence.first.name
+                    : 'Sequence ${upcoming.sequence.first.sNo}')
+                : '--');
         if (upcoming.startTime.isNotEmpty && upcoming.startTime != '-') {
           try {
             startTimeStr = upcoming.startTime.contains(':')
@@ -2483,19 +2505,10 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         }
         setDurationStr = upcoming.selectedSchedule.isNotEmpty
             ? upcoming.selectedSchedule
-            : '01:30:00';
-        zoneStr = '1';
+            : '--:--';
+        zoneStr = upcoming.sequence.isNotEmpty ? '1' : '--';
         hasNextSchedule = true;
       }
-    }
-
-    if (!hasNextSchedule) {
-      programName = 'Line 1 Irri — Next Shift';
-      sequenceName = 'Sequence 1.2';
-      startTimeStr = '01:30 PM';
-      setDurationStr = '01:30:00';
-      zoneStr = '1/14';
-      hasNextSchedule = true;
     }
 
     return Container(
@@ -2555,9 +2568,11 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                         size: 12, color: Color(0xFF64748B)),
                     const SizedBox(width: 4),
                     Text(
-                      startTimeStr != '--:--'
-                          ? 'Starts $startTimeStr'
-                          : 'Queued',
+                      isOffline
+                          ? 'Offline'
+                          : (startTimeStr != '--:--'
+                              ? 'Starts $startTimeStr'
+                              : (hasNextSchedule ? 'Queued' : '--')),
                       style: const TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
@@ -2571,7 +2586,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           ),
           const SizedBox(height: 14),
           Text(
-            '$programName — $sequenceName',
+            hasNextSchedule ? '$programName — $sequenceName' : programName,
             style: const TextStyle(
               fontSize: 14.5,
               fontWeight: FontWeight.bold,
@@ -2669,10 +2684,10 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(color: const Color(0xFFE2E8F0)),
                   ),
-                  child: const Column(
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      const Text(
                         'Queue Status',
                         style: TextStyle(
                           fontSize: 11,
@@ -2680,13 +2695,17 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                           fontWeight: FontWeight.w500,
                         ),
                       ),
-                      SizedBox(height: 3),
+                      const SizedBox(height: 3),
                       Text(
-                        'Next In Line',
+                        isOffline
+                            ? '--'
+                            : (hasNextSchedule ? 'Next In Line' : '--'),
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.bold,
-                          color: Color(0xFFD97706),
+                          color: (!isOffline && hasNextSchedule)
+                              ? const Color(0xFFD97706)
+                              : const Color(0xFF94A3B8),
                         ),
                       ),
                     ],
@@ -2728,6 +2747,10 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
 
   // DYNAMIC LIVE IRRIGATION CARD: Supports scrolling/swiping between running programs!
   Widget _buildLiveIrrigationCard(MqttPayloadProvider mqttProvider) {
+    if (widget.viewModel.isNotCommunicate) {
+      return _buildOfflineIrrigationCard();
+    }
+
     final hasLive = _livePrograms.isNotEmpty;
     final fallbackProg =
         hasLive ? null : _getLastCompletedOrRecentProgram(mqttProvider);
@@ -3108,6 +3131,240 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
               Expanded(
                 flex: 5,
                 child: _buildActiveValvesSection(currentProg, mqttProvider),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  // OFFLINE IRRIGATION CARD: Displayed when controller has no communication
+  Widget _buildOfflineIrrigationCard() {
+    final line = widget.masterController.irrigationLine.isNotEmpty
+        ? widget.masterController.irrigationLine.first
+        : null;
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFFECACA)),
+        boxShadow: const [
+          BoxShadow(
+              color: Color(0x06000000), blurRadius: 8, offset: Offset(0, 2)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text(
+                'Live irrigation',
+                style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0F172A)),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEE2E2),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: const Color(0xFFFECACA)),
+                ),
+                child: const Text(
+                  'OFFLINE',
+                  style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFFDC2626),
+                      letterSpacing: 0.5),
+                ),
+              ),
+              const Spacer(),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEE2E2),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('●',
+                        style:
+                            TextStyle(color: Color(0xFFDC2626), fontSize: 10)),
+                    SizedBox(width: 4),
+                    Text(
+                      'Offline',
+                      style: TextStyle(
+                          color: Color(0xFFDC2626),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              SizedBox(
+                width: 85,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      width: 80,
+                      height: 80,
+                      child: CustomPaint(
+                        painter: _CircularGaugePainter(0.0),
+                        child: const Center(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                '--',
+                                style: TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF94A3B8)),
+                              ),
+                              Text('offline',
+                                  style: TextStyle(
+                                      fontSize: 9.5, color: Color(0xFF94A3B8))),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Container(
+                      height: 28,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF1F5F9),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      alignment: Alignment.center,
+                      child: const Text(
+                        'Offline',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF94A3B8),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 14),
+              Container(width: 1, height: 120, color: const Color(0xFFE2E8F0)),
+              const SizedBox(width: 14),
+              Expanded(
+                flex: 5,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Controller Offline',
+                      style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF0F172A)),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      line != null
+                          ? '${line.name} · No communication to controller'
+                          : 'No communication to controller',
+                      style: const TextStyle(
+                          fontSize: 11, color: Color(0xFF64748B)),
+                    ),
+                    const SizedBox(height: 5),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEE2E2),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: const Text(
+                        '● Check controller connection',
+                        style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFFDC2626)),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Column(
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                  child: _MetricItem(
+                                      label: 'Flow rate', value: '--')),
+                              Expanded(
+                                  child: _MetricItem(
+                                      label: 'Time left', value: '--')),
+                            ],
+                          ),
+                          SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Expanded(
+                                  child: _MetricItem(
+                                      label: 'Water used', value: '--')),
+                              Expanded(
+                                  child: _MetricItem(
+                                      label: 'Time Used', value: '--')),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 14),
+              Container(width: 1, height: 120, color: const Color(0xFFE2E8F0)),
+              const SizedBox(width: 14),
+              const Expanded(
+                flex: 5,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Active Valves',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    SizedBox(height: 8),
+                    Text(
+                      'Controller offline · --',
+                      style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -6937,7 +7194,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
   // BOTTOM IRRIGATION SEGMENTS (Figma SCHEDULED PROGRAM Card Grid)
   Widget _buildIrrigationSegmentsSection() {
     final programs = widget.masterController.programList;
-    final runningCount = _livePrograms.length;
+    final runningCount =
+        widget.viewModel.isNotCommunicate ? 0 : _livePrograms.length;
     final hasProgramOnOff =
         widget.masterController.getPermissionStatus("Program On/Off Manually");
     final mqttProvider = context.watch<MqttPayloadProvider>();
@@ -7126,9 +7384,10 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     MqttPayloadProvider mqttProvider,
     bool hasProgramOnOff,
   ) {
+    final bool isOffline = widget.viewModel.isNotCommunicate;
     // Extract live percentage directly from scheduledProgramPayload matching serialNumber or fallback to prog
     int displayPercentage = prog.programStatusPercentage;
-    if (mqttProvider.scheduledProgramPayload.isNotEmpty) {
+    if (!isOffline && mqttProvider.scheduledProgramPayload.isNotEmpty) {
       for (final sp in mqttProvider.scheduledProgramPayload) {
         final parts = sp.split(',');
         if (parts.length > 6) {
@@ -7144,25 +7403,29 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         }
       }
     }
-    final isNextSchedule = mqttProvider.nextSchedule.any((item) {
-      final parts = item.split(',');
-      if (parts.isEmpty) return false;
-      final pId = parts[0].trim();
-      return pId == prog.serialNumber.toString() ||
-          (int.tryParse(pId) == prog.serialNumber);
-    });
+    final isNextSchedule = !isOffline &&
+        mqttProvider.nextSchedule.any((item) {
+          final parts = item.split(',');
+          if (parts.isEmpty) return false;
+          final pId = parts[0].trim();
+          return pId == prog.serialNumber.toString() ||
+              (int.tryParse(pId) == prog.serialNumber);
+        });
 
-    final liveProg = _livePrograms
-        .where((p) =>
-            p.programId == prog.serialNumber.toString() ||
-            p.programName.toLowerCase().trim() ==
-                prog.programName.toLowerCase().trim())
-        .firstOrNull;
+    final liveProg = isOffline
+        ? null
+        : _livePrograms
+            .where((p) =>
+                p.programId == prog.serialNumber.toString() ||
+                p.programName.toLowerCase().trim() ==
+                    prog.programName.toLowerCase().trim())
+            .firstOrNull;
 
     final isRunning = liveProg != null && !isNextSchedule;
-    final isPaused = (liveProg != null && liveProg.isPaused) ||
-        prog.prgPauseResume == '1' ||
-        prog.prgPauseResume == '3';
+    final isPaused = !isOffline &&
+        ((liveProg != null && liveProg.isPaused) ||
+            prog.prgPauseResume == '1' ||
+            prog.prgPauseResume == '3');
 
     final methodStr = prog.selectedSchedule.isNotEmpty
         ? prog.selectedSchedule
@@ -7258,11 +7521,13 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(3),
                   child: LinearProgressIndicator(
-                    value: (displayPercentage / 100.0).clamp(0.0, 1.0),
+                    value: isOffline
+                        ? 0.0
+                        : (displayPercentage / 100.0).clamp(0.0, 1.0),
                     minHeight: 4,
                     backgroundColor: const Color(0xFFF1F5F9),
                     valueColor: AlwaysStoppedAnimation<Color>(
-                      displayPercentage > 0
+                      (!isOffline && displayPercentage > 0)
                           ? const Color(0xFF10B981)
                           : const Color(0xFFE2E8F0),
                     ),
@@ -7271,7 +7536,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
               ),
               const SizedBox(width: 8),
               Text(
-                '$displayPercentage%',
+                isOffline ? '--' : '$displayPercentage%',
                 style: const TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
