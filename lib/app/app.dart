@@ -1,7 +1,9 @@
-import'package:flutter/foundation.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 import 'package:hex/Constants/notifications_service.dart';
+import 'package:hex/providers/theme_provider.dart';
 import 'package:hex/utils/Theme/agritel_theme.dart';
 import '../flavors.dart';
 import '../utils/Theme/smart_comm_theme.dart';
@@ -22,7 +24,6 @@ class MyApp extends StatefulWidget {
 }
 
 class _MyAppState extends State<MyApp> {
-
   @override
   void initState() {
     super.initState();
@@ -50,6 +51,7 @@ class _MyAppState extends State<MyApp> {
 
   @override
   Widget build(BuildContext context) {
+    final themeProvider = Provider.of<ThemeProvider>(context);
     debugPrint('Flavor is: ${F.appFlavor}');
     SystemChrome.setPreferredOrientations([
       DeviceOrientation.portraitUp,
@@ -69,7 +71,7 @@ class _MyAppState extends State<MyApp> {
           SmartCommTheme.lightTheme,
           darkTheme: isOro ? OroTheme.darkTheme : isATel ? ATelTheme.darkTheme :
           SmartCommTheme.darkTheme,
-          themeMode: ThemeMode.light,
+          themeMode: themeProvider.themeMode,
           home: navigateToInitialScreen(snapshot.data ?? Routes.login),
           onGenerateRoute: Routes.generateRoute,
           // home: const ConfigBasePage(masterData: {"userId":2,"customerId":16,"controllerId":2433,"productId":2429,"deviceId":"WEATHERTEST1","deviceName":"Weather (GSM)","categoryId":4,"categoryName":"ORO WEATHER","modelId":14,"modelDescription":"Weather (GSM)","modelName":"NAw1000GOOO","groupId":14,"groupName":"GREEN FIELDS","connectingObjectId":["25","29","30","31","32","33","34","35","36","37","38","39","-"],"productStock":[]}, fromDashboard: true),

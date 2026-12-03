@@ -2,9 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:hex/modules/PumpController/state_management/pump_controller_provider.dart';
-import 'package:hex/modules/bluetooth_low_energy/state_management/ble_service.dart';
 import 'package:hex/providers/button_loading_provider.dart';
+import 'package:hex/providers/theme_provider.dart';
 import 'package:hex/providers/user_provider.dart';
 import 'package:hex/repository/repository.dart';
 import 'package:hex/services/bluetooth/bluetooth_ble_service.dart';
@@ -28,7 +27,9 @@ import 'StateManagement/customer_provider.dart';
 import 'firebase_options.dart';
 import 'modules/IrrigationProgram/state_management/irrigation_program_provider.dart';
 import 'modules/Preferences/state_management/preference_provider.dart';
+import 'modules/PumpController/state_management/pump_controller_provider.dart';
 import 'modules/SystemDefinitions/state_management/system_definition_provider.dart';
+import 'modules/bluetooth_low_energy/state_management/ble_service.dart';
 import 'modules/config_maker/state_management/config_maker_provider.dart';
 import 'StateManagement/mqtt_payload_provider.dart';
 import 'StateManagement/overall_use.dart';
@@ -166,6 +167,7 @@ FutureOr<void> main() async {
           ChangeNotifierProvider(create: (_) => BleProvider()),
           ChangeNotifierProvider(create: (_) => SearchProvider()),
           ChangeNotifierProvider(create: (_) => ButtonLoadingProvider()),
+          ChangeNotifierProvider(create: (_) => ThemeProvider()),
           ProxyProvider2<MqttPayloadProvider, CustomerProvider, CommunicationService>(
             update: (BuildContext context, MqttPayloadProvider mqttProvider,
                 CustomerProvider customer, CommunicationService? previous) {
