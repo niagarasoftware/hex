@@ -198,7 +198,9 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen>
       data.power,
       data.powerFactor,
       data.dataFetchingStatus,
-      data.pumps.map((p) => '${p.reasonCode}:${p.status}:${p.reason}').join(';'),
+      data.pumps
+          .map((p) => '${p.reasonCode}:${p.status}:${p.reason}')
+          .join(';'),
     ].join('|');
     if (signature == _lastDebugSignature) return;
     _lastDebugSignature = signature;
@@ -277,96 +279,96 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen>
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.fromLTRB(4, 2, 4, 24),
                   children: [
-                      // 1. STATUS / CONNECTION BANNER
-                      _buildStatusBanner(data),
-                      const SizedBox(height: 14),
+                    // 1. STATUS / CONNECTION BANNER
+                    _buildStatusBanner(data),
+                    const SizedBox(height: 14),
 
-                      // 2. TOP ROW: DEVICE INFO CARD + POWER SUPPLY CARD
-                      if (isWide)
+                    // 2. TOP ROW: DEVICE INFO CARD + POWER SUPPLY CARD
+                    if (isWide)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            flex: 4,
+                            child: _buildDeviceInfoCard(data),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            flex: 8,
+                            child: _buildPowerSupplyCard(data, isWide: true),
+                          ),
+                        ],
+                      )
+                    else ...[
+                      _buildDeviceInfoCard(data),
+                      const SizedBox(height: 14),
+                      _buildPowerSupplyCard(data, isWide: false),
+                    ],
+                    const SizedBox(height: 14),
+
+                    // 3. PUMPS GRID (2 per row on wide, 1 per row on narrow)
+                    if (isWide) ...[
+                      for (int i = 0; i < pumpCount; i += 2) ...[
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Expanded(
-                              flex: 4,
-                              child: _buildDeviceInfoCard(data),
+                              child:
+                                  buildNewPumpDetails(index: i, pumpData: data),
                             ),
                             const SizedBox(width: 14),
                             Expanded(
-                              flex: 8,
-                              child: _buildPowerSupplyCard(data, isWide: true),
+                              child: (i + 1 < pumpCount)
+                                  ? buildNewPumpDetails(
+                                      index: i + 1, pumpData: data)
+                                  : const SizedBox.shrink(),
                             ),
                           ],
-                        )
-                      else ...[
-                        _buildDeviceInfoCard(data),
-                        const SizedBox(height: 14),
-                        _buildPowerSupplyCard(data, isWide: false),
-                      ],
-                      const SizedBox(height: 14),
-
-                      // 3. PUMPS GRID (2 per row on wide, 1 per row on narrow)
-                      if (isWide) ...[
-                        for (int i = 0; i < pumpCount; i += 2) ...[
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                child: buildNewPumpDetails(
-                                    index: i, pumpData: data),
-                              ),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: (i + 1 < pumpCount)
-                                    ? buildNewPumpDetails(
-                                        index: i + 1, pumpData: data)
-                                    : const SizedBox.shrink(),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 14),
-                        ],
-                      ] else ...[
-                        for (int i = 0; i < pumpCount; i++) ...[
-                          buildNewPumpDetails(index: i, pumpData: data),
-                          const SizedBox(height: 14),
-                        ],
-                      ],
-
-                      // 4. LIGHT CONTROL CARD
-                      if (widget.masterData.configObjects
-                              .any((e) => e.objectId == 19) &&
-                          !AppConstants.pumpWithLightModelList
-                              .contains(widget.masterData.modelId) &&
-                          data.pumps.any((p) => p is PumpValveModel)) ...[
-                        _buildLight(
-                          data.pumps.firstWhere((pump) => pump is PumpValveModel)
-                              as PumpValveModel,
-                          data,
                         ),
                         const SizedBox(height: 14),
                       ],
-
-                      // 5. PUMP WITH VALVES MODULE
-                      if (AppConstants.pumpWithValveModelList
-                              .contains(widget.masterData.modelId) &&
-                          data.pumps.any((p) => p is PumpValveModel))
-                        PumpWithValves(
-                          valveData: data.pumps
-                                  .firstWhere((pump) => pump is PumpValveModel)
-                              as PumpValveModel,
-                          dataFetchingStatus: data.dataFetchingStatus,
-                          userId: widget.userId,
-                          customerId: widget.customerId,
-                          masterData: widget.masterData,
-                        ),
+                    ] else ...[
+                      for (int i = 0; i < pumpCount; i++) ...[
+                        buildNewPumpDetails(index: i, pumpData: data),
+                        const SizedBox(height: 14),
+                      ],
                     ],
-                  ),
-                );
-              },
-            );
-          },
-        ),
-      );
+
+                    // 4. LIGHT CONTROL CARD
+                    if (widget.masterData.configObjects
+                            .any((e) => e.objectId == 19) &&
+                        !AppConstants.pumpWithLightModelList
+                            .contains(widget.masterData.modelId) &&
+                        data.pumps.any((p) => p is PumpValveModel)) ...[
+                      _buildLight(
+                        data.pumps.firstWhere((pump) => pump is PumpValveModel)
+                            as PumpValveModel,
+                        data,
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+
+                    // 5. PUMP WITH VALVES MODULE
+                    if (AppConstants.pumpWithValveModelList
+                            .contains(widget.masterData.modelId) &&
+                        data.pumps.any((p) => p is PumpValveModel))
+                      PumpWithValves(
+                        valveData: data.pumps
+                                .firstWhere((pump) => pump is PumpValveModel)
+                            as PumpValveModel,
+                        dataFetchingStatus: data.dataFetchingStatus,
+                        userId: widget.userId,
+                        customerId: widget.customerId,
+                        masterData: widget.masterData,
+                      ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -508,8 +510,7 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen>
   // ---------------------------------------------------------------------------
   Widget _buildDeviceInfoCard(PumpControllerData data) {
     final versionParts = data.version.toString().split(',');
-    final cvsVersion =
-        versionParts.isNotEmpty ? versionParts[0].trim() : '-';
+    final cvsVersion = versionParts.isNotEmpty ? versionParts[0].trim() : '-';
     final mvsVersion =
         versionParts.length > 1 ? versionParts[1].trim() : cvsVersion;
 
@@ -726,7 +727,8 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen>
   // ---------------------------------------------------------------------------
   // 2B. POWER SUPPLY CARD
   // ---------------------------------------------------------------------------
-  Widget _buildPowerSupplyCard(PumpControllerData data, {required bool isWide}) {
+  Widget _buildPowerSupplyCard(PumpControllerData data,
+      {required bool isWide}) {
     final List<String> voltage = data.voltage.toString().split(',');
     final List<String> powerFactor =
         data.powerFactor != null ? data.powerFactor.toString().split(',') : [];
@@ -739,14 +741,14 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen>
     final bool allAbove300 = vR > 300 && vY > 300 && vB > 300;
     final bool anyAbove300 = vR > 300 || vY > 300 || vB > 300;
 
-    final bool isSinglePhase =
-        AppConstants.singlePhaseWlcModelList.contains(widget.masterData.modelId);
-    final bool isPumpValveSinglePhase =
-        AppConstants.pumpWithValveModelList.contains(widget.masterData.modelId) &&
-            data.pumps.any((p) => p is PumpValveModel) &&
-            (data.pumps.firstWhere((p) => p is PumpValveModel) as PumpValveModel)
-                    .phaseType ==
-                "1";
+    final bool isSinglePhase = AppConstants.singlePhaseWlcModelList
+        .contains(widget.masterData.modelId);
+    final bool isPumpValveSinglePhase = AppConstants.pumpWithValveModelList
+            .contains(widget.masterData.modelId) &&
+        data.pumps.any((p) => p is PumpValveModel) &&
+        (data.pumps.firstWhere((p) => p is PumpValveModel) as PumpValveModel)
+                .phaseType ==
+            "1";
 
     // Build per-phase display details matching old voltage mode rules
     final List<String> primaryLabels;
@@ -937,7 +939,6 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen>
             ],
           ),
           const SizedBox(height: 14),
-
           if (isPumpValveSinglePhase)
             Container(
               width: double.infinity,
@@ -987,39 +988,6 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen>
                 ],
               ],
             ),
-
-          if (!isSinglePhase && !isPumpValveSinglePhase) ...[
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                const Text(
-                  'Average phase voltage ',
-                  style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
-                ),
-                Text(
-                  '${avgV.toStringAsFixed(0)} V',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF0F172A),
-                  ),
-                ),
-                const SizedBox(width: 18),
-                const Text(
-                  'Imbalance ',
-                  style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
-                ),
-                Text(
-                  '${imbalancePct.toStringAsFixed(1)}%',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF0F172A),
-                  ),
-                ),
-              ],
-            ),
-          ],
         ],
       ),
     );
@@ -1188,9 +1156,8 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen>
     required int index,
     required PumpControllerData pumpData,
   }) {
-    final pumps = widget.masterData.configObjects
-        .where((e) => e.objectId == 5)
-        .toList();
+    final pumps =
+        widget.masterData.configObjects.where((e) => e.objectId == 5).toList();
     final String pumpName =
         index < pumps.length ? pumps[index].name : 'Pump ${index + 1}';
 
@@ -1246,9 +1213,8 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen>
             ? "Turned on through the mobile"
             : "Turned off through the mobile")
         : pumpItem.reason.toString();
-    final bool showReason =
-        ![30, 31, 100].contains(pumpItem.reasonCode) &&
-            reasonText.trim().isNotEmpty;
+    final bool showReason = ![30, 31, 100].contains(pumpItem.reasonCode) &&
+        reasonText.trim().isNotEmpty;
 
     final int pStatus = pumpItem.status;
     final String statusText = pStatus == 1
@@ -1270,13 +1236,13 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen>
                 : const Color(0xFF64748B)));
 
     // Resolve motor current bars matching old logic
-    final bool isPumpValveSinglePhase =
-        AppConstants.pumpWithValveModelList.contains(widget.masterData.modelId) &&
-            pumpData.pumps.any((p) => p is PumpValveModel) &&
-            (pumpData.pumps.firstWhere((p) => p is PumpValveModel)
-                        as PumpValveModel)
-                    .phaseType ==
-                "1";
+    final bool isPumpValveSinglePhase = AppConstants.pumpWithValveModelList
+            .contains(widget.masterData.modelId) &&
+        pumpData.pumps.any((p) => p is PumpValveModel) &&
+        (pumpData.pumps.firstWhere((p) => p is PumpValveModel)
+                    as PumpValveModel)
+                .phaseType ==
+            "1";
     final int totalPumps = int.tryParse(pumpData.numberOfPumps) ?? 1;
     final List<Map<String, dynamic>> currentEntries = [];
 
@@ -1290,11 +1256,14 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen>
           'fg': const Color(0xFF2563EB),
         });
       } else if (totalPumps == 1) {
-        final count =
-            min(3, pumpData.current.toString().split(',').length);
+        final count = min(3, pumpData.current.toString().split(',').length);
         for (int i = 0; i < count; i++) {
           currentEntries.add({
-            'label': ['RC - motor current', 'YC - motor current', 'BC - motor current'][i],
+            'label': [
+              'RC - motor current',
+              'YC - motor current',
+              'BC - motor current'
+            ][i],
             'value': _currentAt(pumpData, i),
             'bg': [
               const Color(0xFFFEE2E2),
@@ -1360,9 +1329,8 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen>
 
     final bool isWlc =
         AppConstants.wlcModelList.contains(widget.masterData.modelId);
-    final bool isAutoMode =
-        pumpData.manualMode.toUpperCase() == '1' ||
-            pumpData.manualMode.toUpperCase() == 'AUTO';
+    final bool isAutoMode = pumpData.manualMode.toUpperCase() == '1' ||
+        pumpData.manualMode.toUpperCase() == 'AUTO';
     final bool isControlDisabled =
         (isWlc && isAutoMode) || pumpData.dataFetchingStatus != 1;
 
@@ -1438,8 +1406,8 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen>
                           );
                           await repository.sendManualOperationToServer(data);
                           if (mounted) {
-                            GlobalSnackBar.show(
-                                context, 'Reset command sent successfully', 200);
+                            GlobalSnackBar.show(context,
+                                'Reset command sent successfully', 200);
                           }
                           await Future.delayed(const Duration(seconds: 2));
                           liveRequest();
@@ -1716,9 +1684,9 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen>
                     child: _buildCountdownColumn(
                       title: "Dry run Restart Remaining",
                       gradient: AppProperties.linearGradientLeading2,
-                      initialSeconds:
-                          Constants.parseTime(pumpItem.dryRunRestartTimeRemaining)
-                              .inSeconds,
+                      initialSeconds: Constants.parseTime(
+                              pumpItem.dryRunRestartTimeRemaining)
+                          .inSeconds,
                     ),
                   ),
                 if (remainingTimeCondition)
@@ -1758,30 +1726,7 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen>
           if (hasWaterMeter)
             _buildWaterMeterCard(pumpItem)
           else if (!hasLevel && !hasPressure && !hasFloat)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF1F5F9),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Row(
-                children: [
-                  Icon(Icons.info_outline_rounded,
-                      size: 16, color: Color(0xFF64748B)),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'No water meter readings for this pump.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Color(0xFF64748B),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            Container(),
 
           if (hasLevel || hasPressure || hasFloat) ...[
             const SizedBox(height: 10),
@@ -1802,12 +1747,14 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen>
                     _buildPumpDetailColumn(
                       title: "Level",
                       content: WaveView(
-                        percentageValue:
-                            pumpItem.level.toString().split(',')[1] != '-'
-                                ? double.tryParse(
-                                        pumpItem.level.toString().split(',')[1]) ??
-                                    0
-                                : 0,
+                        percentageValue: pumpItem.level
+                                    .toString()
+                                    .split(',')[1] !=
+                                '-'
+                            ? double.tryParse(
+                                    pumpItem.level.toString().split(',')[1]) ??
+                                0
+                            : 0,
                         width: 60,
                         borderRadius: 12,
                       ),
@@ -1825,7 +1772,8 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen>
                         width: 110,
                         child: CustomGauge(
                           currentValue:
-                              double.tryParse(pumpItem.pressure.toString()) ?? 0,
+                              double.tryParse(pumpItem.pressure.toString()) ??
+                                  0,
                           maxValue: 15,
                         ),
                       ),
@@ -1858,7 +1806,8 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen>
             ),
           ],
 
-          if (AppConstants.wlcModelList.contains(widget.masterData.modelId)) ...[
+          if (AppConstants.wlcModelList
+              .contains(widget.masterData.modelId)) ...[
             const SizedBox(height: 12),
             buildModeCard(
               context: context,
@@ -1866,8 +1815,9 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen>
               isLoading: false,
               pumpName: pumpName,
               onModeSelected: (PumpMode selectedMode) async {
-                String payLoadFinal =
-                    '*${jsonEncode({"sentSms": "MANUAL${selectedMode.statusCode}"})}#';
+                String payLoadFinal = '*${jsonEncode({
+                      "sentSms": "MANUAL${selectedMode.statusCode}"
+                    })}#';
 
                 var data = {
                   "userId": widget.customerId,
@@ -1980,7 +1930,8 @@ class _PumpDashboardScreenState extends State<PumpDashboardScreen>
     final last3 = s.substring(s.length - 3);
     final rest = s.substring(0, s.length - 3);
     final rev = rest.split('').reversed.join();
-    final grouped = rev.replaceAllMapped(RegExp(r'.{2}'), (m) => '${m.group(0)},');
+    final grouped =
+        rev.replaceAllMapped(RegExp(r'.{2}'), (m) => '${m.group(0)},');
     final head = grouped.split('').reversed.join();
     final cleanHead = head.startsWith(',') ? head.substring(1) : head;
     return '$prefix$cleanHead,$last3';
