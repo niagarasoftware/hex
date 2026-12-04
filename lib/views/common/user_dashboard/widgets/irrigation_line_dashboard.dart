@@ -1473,9 +1473,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
   ) {
     final alarms = vm.alarmDL.isNotEmpty ? vm.alarmDL : mqttProvider.alarmDL;
     final validAlarms = alarms.where((a) => a.trim().isNotEmpty).toList();
-    final count = validAlarms.isNotEmpty
-        ? validAlarms.length
-        : 1; // 1 active alert for sample/real
+    final count = validAlarms.length;
 
     return Container(
       height: 38,
@@ -2006,8 +2004,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
       progZones = widget.masterController.programList.first.sequence.length;
     }
 
-    final zonesValue =
-        isOffline ? '--' : (progZones > 0 ? '$progZones' : '--');
+    final zonesValue = isOffline ? '--' : (progZones > 0 ? '$progZones' : '--');
     String runningZoneStr = '1';
     if (activeProg != null && activeProg.zone.isNotEmpty) {
       runningZoneStr = activeProg.zone.split('/')[0];
@@ -7005,7 +7002,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         type: 'CRITICAL',
         title: 'No communication to controller',
         subtitle: 'Controller is offline · Check network or power supply',
-        time: DateFormat('hh:mm a').format(DateTime.now()),
+        time: '--',
         badgeBg: const Color(0xFFDC2626),
         containerBorder: const Color(0xFFFECACA),
         containerBg: const Color(0xFFFFF1F2),
@@ -7013,9 +7010,11 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     }
 
     // 1. Parse real alarm payload from controller (alarmDL)
-    if (mqttProvider.alarmDL.isNotEmpty &&
-        mqttProvider.alarmDL.first.isNotEmpty) {
-      for (final rawAlarm in mqttProvider.alarmDL) {
+    final rawAlarmList = widget.viewModel.alarmDL.isNotEmpty
+        ? widget.viewModel.alarmDL
+        : mqttProvider.alarmDL;
+    if (rawAlarmList.isNotEmpty) {
+      for (final rawAlarm in rawAlarmList) {
         if (rawAlarm.trim().isEmpty) continue;
         final values = rawAlarm.split(',');
         if (values.length < 3) continue;
@@ -7037,13 +7036,16 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           if (lMatch != null) locName = lMatch.name;
         }
 
-        String alarmTime = '';
-        if (values.length > 6 && values[6].trim().isNotEmpty) {
-          alarmTime = values[6].trim();
-        } else if (values.length > 5 && values[5].trim().isNotEmpty) {
-          alarmTime = values[5].trim();
-        } else {
-          alarmTime = DateFormat('hh:mm a').format(DateTime.now());
+        final datePart = values.length > 5 ? values[5].trim() : '';
+        final timePart = values.length > 6 ? values[6].trim() : '';
+        final combinedDateTime = '$datePart $timePart'.trim();
+        String alarmTime = '--';
+        if (combinedDateTime.isNotEmpty) {
+          try {
+            alarmTime = Formatters().formatRelativeTime(combinedDateTime);
+          } catch (_) {
+            alarmTime = timePart.isNotEmpty ? timePart : combinedDateTime;
+          }
         }
 
         final isWarning = (values.length > 7 && values[7].trim() == '1');
@@ -7063,28 +7065,6 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
               isWarning ? const Color(0xFFFFFBEB) : const Color(0xFFFFF1F2),
         ));
       }
-    }
-
-    // 2. If no active alarms from controller, display static alarm data (never "System Idle"!)
-    if (alerts.isEmpty) {
-      alerts.add(_AlertItemData(
-        type: 'CRITICAL',
-        title: 'Low line pressure',
-        subtitle: 'Irrigation Line 1 · 1.2 bar (below 2.0 bar min)',
-        time: '09:12 AM',
-        badgeBg: const Color(0xFFDC2626),
-        containerBorder: const Color(0xFFFECACA),
-        containerBg: const Color(0xFFFFF1F2),
-      ));
-      alerts.add(_AlertItemData(
-        type: 'WARNING',
-        title: 'Flow below setpoint',
-        subtitle: 'Line 2 · Flow rate 12.4 l/s (-25% deviation)',
-        time: '08:45 AM',
-        badgeBg: const Color(0xFFF59E0B),
-        containerBorder: const Color(0xFFFED7AA),
-        containerBg: const Color(0xFFFFFBEB),
-      ));
     }
 
     final openCount =
@@ -7120,7 +7100,38 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
             ],
           ),
           const SizedBox(height: 12),
-          ...alerts.map((alert) {
+          if (alerts.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.check_circle_outline_rounded,
+                        size: 28, color: Color(0xFF10B981)),
+                    SizedBox(height: 6),
+                    Text(
+                      'No Active Alarms',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    SizedBox(height: 2),
+                    Text(
+                      'All controllers and irrigation lines operating normally.',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFF64748B),
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else ...alerts.map((alert) {
             return Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Container(
@@ -14828,7 +14839,7 @@ class _AlarmRightCornerPanel extends StatefulWidget {
 }
 
 class _AlarmRightCornerPanelState extends State<_AlarmRightCornerPanel> {
-  late List<_ParsedAlarmItem> _alarms;
+  List<_ParsedAlarmItem> _alarms = [];
 
   @override
   void initState() {
@@ -14841,26 +14852,7 @@ class _AlarmRightCornerPanelState extends State<_AlarmRightCornerPanel> {
         ? widget.vm.alarmDL
         : widget.mqttProvider.alarmDL;
     final valid = rawAlarms.where((a) => a.trim().isNotEmpty).toList();
-
-    if (valid.isNotEmpty) {
-      _alarms = valid.map((raw) => _parseRawAlarm(raw)).toList();
-    } else {
-      // Sample alarm item for immediate display and testing reset functionality
-      _alarms = [
-        _ParsedAlarmItem(
-          raw: '1,1,1,0,0,26-11-2026,04:15 PM,1',
-          id: '1',
-          lineSNo: '1',
-          location: widget.master.irrigationLine.isNotEmpty
-              ? widget.master.irrigationLine.first.name
-              : 'Irrigation Line 1',
-          alarmCode: 1,
-          message: 'Low Pressure in Line 1',
-          time: DateFormat('hh:mm a').format(DateTime.now()),
-          isCritical: false,
-        ),
-      ];
-    }
+    _alarms = valid.map((raw) => _parseRawAlarm(raw)).toList();
   }
 
   _ParsedAlarmItem _parseRawAlarm(String raw) {
@@ -14879,9 +14871,17 @@ class _AlarmRightCornerPanelState extends State<_AlarmRightCornerPanel> {
         .firstOrNull;
     if (matchedLine != null) location = matchedLine.name;
 
-    String time = values.length > 6
-        ? '${values[5]} ${values[6]}'
-        : DateFormat('dd MMM, hh:mm a').format(DateTime.now());
+    final datePart = values.length > 5 ? values[5].trim() : '';
+    final timePart = values.length > 6 ? values[6].trim() : '';
+    final combinedDateTime = '$datePart $timePart'.trim();
+    String time = '--';
+    if (combinedDateTime.isNotEmpty) {
+      try {
+        time = Formatters().formatRelativeTime(combinedDateTime);
+      } catch (_) {
+        time = combinedDateTime;
+      }
+    }
     bool isCritical = values.length > 7 ? (values[7].trim() != '1') : true;
 
     return _ParsedAlarmItem(
