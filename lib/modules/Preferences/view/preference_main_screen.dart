@@ -295,22 +295,22 @@ class _PreferenceMainScreenState extends State<PreferenceMainScreen>
         backgroundColor: colorScheme.surfaceContainerLowest,
         appBar: MediaQuery.of(context).size.width < 600
             ? buildMobileSettingsAppBar(
-                context,
-                title: isValveSetting ? "Valve Settings" : "Preference",
-                actions: [
-                  if (selectedSetting == 0 && !isValveSetting)
-                    FilledButton.tonal(
-                        onPressed: () {
-                          setState(() {
-                            viewConfig = !viewConfig;
-                          });
-                        },
-                        child: const Text('View')),
-                  const SizedBox(width: 10)
-                ],
-              )
+          context,
+          title: isValveSetting ? "Valve Settings" : "Preference",
+          actions: [
+            if (selectedSetting == 0 && !isValveSetting)
+              FilledButton.tonal(
+                  onPressed: () {
+                    setState(() {
+                      viewConfig = !viewConfig;
+                    });
+                  },
+                  child: const Text('View')),
+            const SizedBox(width: 10)
+          ],
+        )
             : PreferredSize(
-                preferredSize: const Size(0, 0), child: Container()),
+            preferredSize: const Size(0, 0), child: Container()),
         body: LayoutBuilder(
             builder: (BuildContext context, BoxConstraints constraints) {
               return Container(
@@ -716,273 +716,273 @@ class _PreferenceMainScreenState extends State<PreferenceMainScreen>
                   ),
                   const SizedBox(width: 8),
                 ],
-              if (!isValveSetting && _hasFailedPayloads())
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: colorScheme.error,
-                    side: BorderSide(color: colorScheme.error),
+                if (!isValveSetting && _hasFailedPayloads())
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: colorScheme.error,
+                      side: BorderSide(color: colorScheme.error),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    onPressed: () async {
+                      final failedPayload =
+                      preferenceProvider.passwordValidationCode == 200
+                          ? getCalibrationPayload(isToGem: isToGem).split(';')
+                          : getFailedPayload(sendAll: false, isToGem: isToGem).split(';');
+                      List temp = List.from(selectedOroPumpList);
+                      preferenceProvider.temp.clear();
+                      showDialog(
+                        context: context,
+                        builder: (BuildContext context) {
+                          return StatefulBuilder(
+                              builder: (BuildContext context, StateSetter stateSetter) {
+                                return AlertDialog(
+                                  content: SizedBox(
+                                    height: 450,
+                                    width: 300,
+                                    child: SingleChildScrollView(
+                                      child: Column(
+                                        children: [
+                                          for (var i = 0;
+                                          i < preferenceProvider.commonPumpSettings!.length;
+                                          i++)
+                                            CheckboxListTile(
+                                                title: Text(preferenceProvider
+                                                    .commonPumpSettings![i].deviceName),
+                                                subtitle: Text(preferenceProvider
+                                                    .commonPumpSettings![i].deviceId),
+                                                value: temp.contains(preferenceProvider
+                                                    .commonPumpSettings![i].deviceId),
+                                                onChanged: (newValue) {
+                                                  stateSetter(() {
+                                                    if (!mounted) return;
+                                                    setState(() {
+                                                      if (temp.contains(preferenceProvider
+                                                          .commonPumpSettings![i].deviceId)) {
+                                                        temp.remove(preferenceProvider
+                                                            .commonPumpSettings![i].deviceId);
+                                                      } else {
+                                                        temp.add(preferenceProvider
+                                                            .commonPumpSettings![i].deviceId);
+                                                      }
+                                                    });
+                                                  });
+                                                }),
+                                          ListView.builder(
+                                            shrinkWrap: true,
+                                            physics: const NeverScrollableScrollPhysics(),
+                                            itemCount: failedPayload.length,
+                                            itemBuilder: (BuildContext context, int i) {
+                                              var payloadToDecode = isToGem
+                                                  ? failedPayload[i].split('+')[4]
+                                                  : failedPayload[i];
+                                              var decodedData = jsonDecode(payloadToDecode);
+                                              var key = decodedData.keys.first;
+                                              int oroPumpIndex = 0;
+                                              if (isToGem) {
+                                                oroPumpIndex = preferenceProvider
+                                                    .commonPumpSettings!
+                                                    .indexWhere((element) =>
+                                                element.deviceId ==
+                                                    failedPayload[i].split('+')[2]);
+                                              }
+                                              return temp.contains(preferenceProvider
+                                                  .commonPumpSettings![oroPumpIndex]
+                                                  .deviceId)
+                                                  ? ListTile(
+                                                leading: Container(
+                                                  height: 30,
+                                                  width: 30,
+                                                  decoration: BoxDecoration(
+                                                    shape: BoxShape.circle,
+                                                    gradient: AppProperties
+                                                        .linearGradientLeading,
+                                                  ),
+                                                  child: Center(
+                                                    child: Text(
+                                                      '${i + 1}',
+                                                      style: const TextStyle(
+                                                          color: Colors.white),
+                                                    ),
+                                                  ),
+                                                ),
+                                                title: Text(
+                                                  preferenceProvider
+                                                      .commonPumpSettings![oroPumpIndex]
+                                                      .deviceName,
+                                                  style: const TextStyle(
+                                                      fontWeight: FontWeight.w400),
+                                                ),
+                                                subtitle: Text(
+                                                  statusMessages[key]!,
+                                                  style: const TextStyle(
+                                                      fontSize: 13,
+                                                      fontWeight: FontWeight.bold),
+                                                ),
+                                              )
+                                                  : Container();
+                                            },
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  actions: [
+                                    FilledButton(
+                                        onPressed: temp.isNotEmpty
+                                            ? () async {
+                                          await Future.delayed(Duration.zero, () {
+                                            if (!mounted) return;
+                                            setState(() {
+                                              shouldSendFailedPayloads = true;
+                                              selectedOroPumpList = List.from(temp);
+                                            });
+                                          });
+                                          if (!mounted) return;
+                                          Navigator.pop(context);
+                                          await sendFunction();
+                                        }
+                                            : null,
+                                        child: const Text("Resend")),
+                                    TextButton(
+                                        onPressed: () {
+                                          Navigator.pop(context);
+                                        },
+                                        child: const Text("Cancel"))
+                                  ],
+                                );
+                              });
+                        },
+                      );
+                    },
+                    icon: const Icon(Icons.warning_amber_rounded, size: 18),
+                    label: const Text("Failed"),
+                  ),
+              ],
+            ),
+
+            Row(
+              children: [
+                if (selectedSetting < 2) ...[
+                  FilledButton.tonalIcon(
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    onPressed: () {
+                      if (selectedSetting == 1) {
+                        _handleCalibrationTap();
+                      } else {
+                        setState(() {
+                          selectedSetting++;
+                        });
+                      }
+                    },
+                    icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+                    label: const Text("Next"),
+                  ),
+                  const SizedBox(width: 12),
+                ],
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: colorScheme.primary,
+                    foregroundColor: colorScheme.onPrimary,
+                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10),
                     ),
                   ),
                   onPressed: () async {
-                    final failedPayload =
-                    preferenceProvider.passwordValidationCode == 200
-                        ? getCalibrationPayload(isToGem: isToGem).split(';')
-                        : getFailedPayload(sendAll: false, isToGem: isToGem).split(';');
-                    List temp = List.from(selectedOroPumpList);
-                    preferenceProvider.temp.clear();
-                    showDialog(
-                      context: context,
-                      builder: (BuildContext context) {
-                        return StatefulBuilder(
-                            builder: (BuildContext context, StateSetter stateSetter) {
-                              return AlertDialog(
-                                content: SizedBox(
-                                  height: 450,
-                                  width: 300,
-                                  child: SingleChildScrollView(
-                                    child: Column(
-                                      children: [
-                                        for (var i = 0;
-                                        i < preferenceProvider.commonPumpSettings!.length;
-                                        i++)
-                                          CheckboxListTile(
-                                              title: Text(preferenceProvider
-                                                  .commonPumpSettings![i].deviceName),
-                                              subtitle: Text(preferenceProvider
-                                                  .commonPumpSettings![i].deviceId),
-                                              value: temp.contains(preferenceProvider
-                                                  .commonPumpSettings![i].deviceId),
-                                              onChanged: (newValue) {
-                                                stateSetter(() {
-                                                  if (!mounted) return;
-                                                  setState(() {
-                                                    if (temp.contains(preferenceProvider
-                                                        .commonPumpSettings![i].deviceId)) {
-                                                      temp.remove(preferenceProvider
-                                                          .commonPumpSettings![i].deviceId);
-                                                    } else {
-                                                      temp.add(preferenceProvider
-                                                          .commonPumpSettings![i].deviceId);
-                                                    }
-                                                  });
-                                                });
-                                              }),
-                                        ListView.builder(
-                                          shrinkWrap: true,
-                                          physics: const NeverScrollableScrollPhysics(),
-                                          itemCount: failedPayload.length,
-                                          itemBuilder: (BuildContext context, int i) {
-                                            var payloadToDecode = isToGem
-                                                ? failedPayload[i].split('+')[4]
-                                                : failedPayload[i];
-                                            var decodedData = jsonDecode(payloadToDecode);
-                                            var key = decodedData.keys.first;
-                                            int oroPumpIndex = 0;
-                                            if (isToGem) {
-                                              oroPumpIndex = preferenceProvider
-                                                  .commonPumpSettings!
-                                                  .indexWhere((element) =>
-                                              element.deviceId ==
-                                                  failedPayload[i].split('+')[2]);
-                                            }
-                                            return temp.contains(preferenceProvider
-                                                .commonPumpSettings![oroPumpIndex]
-                                                .deviceId)
-                                                ? ListTile(
-                                              leading: Container(
-                                                height: 30,
-                                                width: 30,
-                                                decoration: BoxDecoration(
-                                                  shape: BoxShape.circle,
-                                                  gradient: AppProperties
-                                                      .linearGradientLeading,
-                                                ),
-                                                child: Center(
-                                                  child: Text(
-                                                    '${i + 1}',
-                                                    style: const TextStyle(
-                                                        color: Colors.white),
-                                                  ),
-                                                ),
-                                              ),
-                                              title: Text(
-                                                preferenceProvider
-                                                    .commonPumpSettings![oroPumpIndex]
-                                                    .deviceName,
-                                                style: const TextStyle(
-                                                    fontWeight: FontWeight.w400),
-                                              ),
-                                              subtitle: Text(
-                                                statusMessages[key]!,
-                                                style: const TextStyle(
-                                                    fontSize: 13,
-                                                    fontWeight: FontWeight.bold),
-                                              ),
-                                            )
-                                                : Container();
-                                          },
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                actions: [
-                                  FilledButton(
-                                      onPressed: temp.isNotEmpty
-                                          ? () async {
-                                        await Future.delayed(Duration.zero, () {
-                                          if (!mounted) return;
-                                          setState(() {
-                                            shouldSendFailedPayloads = true;
-                                            selectedOroPumpList = List.from(temp);
-                                          });
-                                        });
-                                        if (!mounted) return;
-                                        Navigator.pop(context);
-                                        await sendFunction();
-                                      }
-                                          : null,
-                                      child: const Text("Resend")),
-                                  TextButton(
-                                      onPressed: () {
-                                        Navigator.pop(context);
-                                      },
-                                      child: const Text("Cancel"))
-                                ],
-                              );
-                            });
-                      },
-                    );
-                  },
-                  icon: const Icon(Icons.warning_amber_rounded, size: 18),
-                  label: const Text("Failed"),
-                ),
-            ],
-          ),
-
-          Row(
-            children: [
-              if (selectedSetting < 2) ...[
-                FilledButton.tonalIcon(
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  onPressed: () {
-                    if (selectedSetting == 1) {
-                      _handleCalibrationTap();
-                    } else {
+                    final rtcError = validateAllRtcSettings();
+                    print("rtcError : $rtcError");
+                    if (rtcError != null) {
+                      _showRtcErrorDialog(rtcError);
+                      return;
+                    }
+                    final onDelayError = validateAllOnDelaySettings();
+                    if (onDelayError != null) {
+                      _showOnDelayAlertMessage(onDelayError);
+                      return;
+                    }
+                    await Future.delayed(Duration.zero, () {
+                      if (!mounted) return;
                       setState(() {
-                        selectedSetting++;
+                        shouldSendFailedPayloads = false;
                       });
+                    });
+                    preferenceProvider.temp.clear();
+                    if (preferenceProvider.commonPumpSettings!.isEmpty ||
+                        preferenceProvider.commonPumpSettings!.length <= 1) {
+                      sendFunction();
+                    } else {
+                      if (preferenceProvider.passwordValidationCode == 200) {
+                        if (preferenceProvider.calibrationSetting!.any(
+                                (element) => element.settingList
+                                .any((e) => e.changed == true))) {
+                          selectedOroPumpList.clear();
+                          if (selectedOroPumpList.isEmpty) {
+                            selectedOroPumpList.addAll(preferenceProvider
+                                .calibrationSetting!
+                                .where((element) => element.settingList
+                                .any((e) => e.changed == true))
+                                .toList()
+                                .map((e) => e.deviceId)
+                                .toList());
+                          }
+                          sendFunction();
+                        } else {
+                          selectPumpToSend();
+                        }
+                      } else {
+                        List common = preferenceProvider.commonPumpSettings!
+                            .where((element) => element.settingList
+                            .any((e) => e.changed == true))
+                            .toList()
+                            .map((e) => e.deviceId)
+                            .toList();
+                        List individual = preferenceProvider
+                            .individualPumpSetting!
+                            .where((element) => element.settingList
+                            .any((e) => e.changed == true))
+                            .toList()
+                            .map((e) => e.deviceId)
+                            .toList();
+                        if (preferenceProvider.commonPumpSettings!.any(
+                                (element) => element.settingList
+                                .any((e) => e.changed == true)) ||
+                            preferenceProvider.individualPumpSetting!.any(
+                                    (element) => element.settingList
+                                    .any((e) => e.changed == true))) {
+                          selectedOroPumpList.clear();
+                          if (selectedOroPumpList.isEmpty) {
+                            selectedOroPumpList.addAll(
+                                common.isNotEmpty ? common : individual);
+                          }
+                          sendFunction();
+                        } else {
+                          selectPumpToSend();
+                        }
+                      }
                     }
                   },
-                  icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-                  label: const Text("Next"),
-                ),
-                const SizedBox(width: 12),
-              ],
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: colorScheme.primary,
-                  foregroundColor: colorScheme.onPrimary,
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
+                  icon: const Icon(Icons.send_rounded, size: 18),
+                  label: Text(
+                    preferenceProvider.passwordValidationCode == 200
+                        ? "Send Calibration"
+                        : isValveSetting
+                        ? "Send"
+                        : "Send Preference",
+                    style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                 ),
-                onPressed: () async {
-                  final rtcError = validateAllRtcSettings();
-                  print("rtcError : $rtcError");
-                  if (rtcError != null) {
-                    _showRtcErrorDialog(rtcError);
-                    return;
-                  }
-                  final onDelayError = validateAllOnDelaySettings();
-                  if (onDelayError != null) {
-                    _showOnDelayAlertMessage(onDelayError);
-                    return;
-                  }
-                  await Future.delayed(Duration.zero, () {
-                    if (!mounted) return;
-                    setState(() {
-                      shouldSendFailedPayloads = false;
-                    });
-                  });
-                  preferenceProvider.temp.clear();
-                  if (preferenceProvider.commonPumpSettings!.isEmpty ||
-                      preferenceProvider.commonPumpSettings!.length <= 1) {
-                    sendFunction();
-                  } else {
-                    if (preferenceProvider.passwordValidationCode == 200) {
-                      if (preferenceProvider.calibrationSetting!.any(
-                              (element) => element.settingList
-                              .any((e) => e.changed == true))) {
-                        selectedOroPumpList.clear();
-                        if (selectedOroPumpList.isEmpty) {
-                          selectedOroPumpList.addAll(preferenceProvider
-                              .calibrationSetting!
-                              .where((element) => element.settingList
-                              .any((e) => e.changed == true))
-                              .toList()
-                              .map((e) => e.deviceId)
-                              .toList());
-                        }
-                        sendFunction();
-                      } else {
-                        selectPumpToSend();
-                      }
-                    } else {
-                      List common = preferenceProvider.commonPumpSettings!
-                          .where((element) => element.settingList
-                          .any((e) => e.changed == true))
-                          .toList()
-                          .map((e) => e.deviceId)
-                          .toList();
-                      List individual = preferenceProvider
-                          .individualPumpSetting!
-                          .where((element) => element.settingList
-                          .any((e) => e.changed == true))
-                          .toList()
-                          .map((e) => e.deviceId)
-                          .toList();
-                      if (preferenceProvider.commonPumpSettings!.any(
-                              (element) => element.settingList
-                              .any((e) => e.changed == true)) ||
-                          preferenceProvider.individualPumpSetting!.any(
-                                  (element) => element.settingList
-                                  .any((e) => e.changed == true))) {
-                        selectedOroPumpList.clear();
-                        if (selectedOroPumpList.isEmpty) {
-                          selectedOroPumpList.addAll(
-                              common.isNotEmpty ? common : individual);
-                        }
-                        sendFunction();
-                      } else {
-                        selectPumpToSend();
-                      }
-                    }
-                  }
-                },
-                icon: const Icon(Icons.send_rounded, size: 18),
-                label: Text(
-                  preferenceProvider.passwordValidationCode == 200
-                      ? "Send Calibration"
-                      : isValveSetting
-                      ? "Send"
-                      : "Send Preference",
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-              ),
-            ],
-          ),
-        ],
+              ],
+            ),
+          ],
+        ),
       ),
-    ),
     );
   }
 
@@ -1452,20 +1452,27 @@ class _PreferenceMainScreenState extends State<PreferenceMainScreen>
             padding: const EdgeInsets.all(12),
             child: LayoutBuilder(
               builder: (context, innerConstraints) {
-                const spacing = 12.0;
+                const spacing = 8.0;
                 final isMobile = innerConstraints.maxWidth < 650;
                 final tileWidth = isMobile
                     ? innerConstraints.maxWidth
                     : (innerConstraints.maxWidth - spacing) / 2;
 
                 final List<Widget> settingTiles = [];
+                // Full-width cells wait here until the current row is filled,
+                // so that no blank space is left beside a half-width cell.
+                final List<Widget> pendingWideTiles = [];
+                var halfTileCount = 0;
 
                 for (var settingIndex = 0;
                 settingIndex < settingCategory.setting.length;
                 settingIndex++) {
                   Widget tileWidget;
+                  bool isVisible = true;
+                  bool isWide = false;
 
                   if (settingCategory.setting[settingIndex].title.toUpperCase() == "RTC TIMER") {
+                    isVisible = conditions['rtc'] ?? false;
                     tileWidget = _buildRtcTimer(
                       0,
                       settingIndex,
@@ -1479,6 +1486,10 @@ class _PreferenceMainScreenState extends State<PreferenceMainScreen>
                       (isNova &&
                           (settingCategory.setting[settingIndex].title.toUpperCase() == "UPPER TANK LINEAR LEVEL SENSOR" ||
                               settingCategory.setting[settingIndex].title.toUpperCase() == "LOWER TANK LINEAR LEVEL SENSOR"))) {
+                    isVisible = !_isTwoPhaseHidden(
+                        settingCategory.setting[settingIndex].title);
+                    // More than 3 pumps: the cell takes the full row.
+                    isWide = _pumpsFor(pumpIndex).length > 3;
                     tileWidget = _buildTwoPhaseCard(
                       0,
                       settingIndex,
@@ -1486,6 +1497,20 @@ class _PreferenceMainScreenState extends State<PreferenceMainScreen>
                       [settingCategory],
                     );
                   } else {
+                    final setting = settingCategory.setting[settingIndex];
+                    // Must run for every setting: it also updates `conditions`.
+                    final conditionToShow = getConditionToShow(
+                      type: settingCategory.type,
+                      serialNumber: setting.serialNumber,
+                      value: setting.value,
+                    );
+                    final isHidden = (setting.title == "Schedule by Days" ||
+                        (!isNova &&
+                            AppConstants.otherCalibration.contains(settingCategory.type) &&
+                            [7, 8].contains(setting.serialNumber)))
+                        ? true
+                        : setting.hidden;
+                    isVisible = conditionToShow && !isHidden && setting.display != false;
                     tileWidget = buildCustomListTileWidget(
                       context: context,
                       title: settingCategory.setting[settingIndex].title,
@@ -1505,41 +1530,46 @@ class _PreferenceMainScreenState extends State<PreferenceMainScreen>
                         0, settingIndex, [settingCategory], newValue,
                         pumpIndex: pumpIndex,
                       ),
-                      conditionToShow: getConditionToShow(
-                        type: settingCategory.type,
-                        serialNumber: settingCategory.setting[settingIndex].serialNumber,
-                        value: settingCategory.setting[settingIndex].value,
-                      ),
+                      conditionToShow: conditionToShow,
                       subTitle: _getSubTitle(0, settingIndex, [settingCategory], pumpIndex),
                       display: settingCategory.setting[settingIndex].display,
-                      hidden: (settingCategory.setting[settingIndex].title == "Schedule by Days" ||
-                          (!isNova &&
-                              AppConstants.otherCalibration.contains(settingCategory.type) &&
-                              [7, 8].contains(settingCategory.setting[settingIndex].serialNumber)))
-                          ? true
-                          : settingCategory.setting[settingIndex].hidden,
+                      hidden: isHidden,
                       enabled: true,
                       modelId: widget.masterData['modelId'],
                     );
                   }
 
-                  settingTiles.add(
-                    SizedBox(
-                      width: isMobile ? innerConstraints.maxWidth : tileWidth,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: colorScheme.surfaceContainerLow.withOpacity(0.3),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: colorScheme.outlineVariant.withOpacity(0.3),
-                          ),
-                        ),
-                        child: tileWidget,
+                  // Hidden settings get no box at all.
+                  if (!isVisible) continue;
+
+                  final tile = SizedBox(
+                    key: ValueKey('$pumpIndex-${settingCategory.type}-$settingIndex'),
+                    width: isMobile || isWide ? innerConstraints.maxWidth : tileWidth,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: colorScheme.surface,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: colorScheme.outlineVariant),
                       ),
+                      child: tileWidget,
                     ),
                   );
+
+                  if (isWide && !isMobile && halfTileCount.isOdd) {
+                    pendingWideTiles.add(tile);
+                    continue;
+                  }
+                  settingTiles.add(tile);
+                  if (!isWide) {
+                    halfTileCount++;
+                    if (halfTileCount.isEven) {
+                      settingTiles.addAll(pendingWideTiles);
+                      pendingWideTiles.clear();
+                    }
+                  }
                 }
+                settingTiles.addAll(pendingWideTiles);
 
                 return Wrap(
                   spacing: spacing,
@@ -1876,9 +1906,8 @@ class _PreferenceMainScreenState extends State<PreferenceMainScreen>
     );
   }
 
-  Widget _buildTwoPhaseCard(
-      int categoryIndex, int settingIndex, int pumpIndex, List settingList) {
-    bool singlePhaseModel = [
+  bool _isTwoPhaseHidden(String title) {
+    final singlePhaseModel = [
       ...AppConstants.singlePhasePumpModel,
       ...AppConstants.singlePhasePumpPlusModel,
       ...AppConstants.singlePhaseShineModel,
@@ -1886,119 +1915,104 @@ class _PreferenceMainScreenState extends State<PreferenceMainScreen>
       ...AppConstants.singlePhaseEcoGemModel,
       ...AppConstants.singlePhaseEcoGemPlusModel
     ].contains(widget.masterData['modelId']);
-    bool showTitle = true;
-    bool showPumpList = true;
-    if (singlePhaseModel) {
-      if (settingList[categoryIndex]
-          .setting[settingIndex]
-          .title
-          .contains("2 Phase")) {
-        showTitle = false;
-        showPumpList = false;
-      }
-    }
-    final colorScheme = Theme.of(context).colorScheme;
+    return singlePhaseModel && title.contains("2 Phase");
+  }
 
-    return Column(
-      children: [
-        if (showTitle)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: Row(
-              children: [
-                if (settingIndex < otherSettingsIcons.length) ...[
-                  Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      color: colorScheme.primaryContainer.withOpacity(0.4),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Center(
-                      child: Icon(
-                        otherSettingsIcons[settingIndex],
-                        color: colorScheme.primary,
-                        size: 17,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                ],
-                Expanded(
-                  child: Text(
-                    settingList[categoryIndex].setting[settingIndex].title,
-                    style: TextStyle(
-                      color: colorScheme.onSurface,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 13,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        if (showPumpList)
-          Column(
+  List _pumpsFor(int pumpIndex) {
+    return isToGem
+        ? preferenceProvider.individualPumpSetting!
+        .where((e) =>
+    e.deviceId ==
+        preferenceProvider.commonPumpSettings![pumpIndex].deviceId)
+        .toList()
+        : preferenceProvider.individualPumpSetting!;
+  }
+
+  Widget _buildTwoPhaseCard(
+      int categoryIndex, int settingIndex, int pumpIndex, List settingList) {
+    final setting = settingList[categoryIndex].setting[settingIndex];
+    if (_isTwoPhaseHidden(setting.title)) {
+      return const SizedBox.shrink();
+    }
+
+    final pumps = _pumpsFor(pumpIndex);
+    final isSingle = pumps.length == 1;
+
+    Widget toggle(int index) => _compactSwitch(
+      context,
+      value: setting.value[index],
+      onChanged: (newValue) {
+        if (!mounted) return;
+        setState(() {
+          setting.value[index] = newValue;
+          setting.isChanged = true;
+          settingList[categoryIndex].changed = true;
+        });
+      },
+    );
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 38),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
             children: [
-              for (int index = 0;
-              index <
-                  (isToGem
-                      ? preferenceProvider.individualPumpSetting!
-                      .where((e) =>
-                  e.deviceId ==
-                      preferenceProvider
-                          .commonPumpSettings![pumpIndex].deviceId)
-                      .length
-                      : preferenceProvider.individualPumpSetting!.length);
-              index++)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        isToGem
-                            ? preferenceProvider.individualPumpSetting!
-                            .where((e) =>
-                        e.deviceId ==
-                            preferenceProvider
-                                .commonPumpSettings![pumpIndex].deviceId)
-                            .elementAt(index)
-                            .name
-                            : preferenceProvider
-                            .individualPumpSetting![index].name,
-                        style: TextStyle(fontSize: 13, color: colorScheme.onSurface),
-                      ),
-                      Switch(
-                        value: settingList[categoryIndex]
-                            .setting[settingIndex]
-                            .value[index],
-                        activeThumbColor: colorScheme.onPrimary,
-                        activeTrackColor: colorScheme.primary,
-                        onChanged: (newValue) {
-                          if (!mounted) return;
-                          setState(() {
-                            settingList[categoryIndex]
-                                .setting[settingIndex]
-                                .value[index] = newValue;
-                            settingList[categoryIndex]
-                                .setting[settingIndex]
-                                .isChanged = true;
-                            settingList[categoryIndex].changed = true;
-                          });
-                        },
-                      ),
-                    ],
-                  ),
-                ),
+              if (settingIndex < otherSettingsIcons.length) ...[
+                _tileIcon(context, otherSettingsIcons[settingIndex]),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: _tileTitle(
+                    context, setting.title, [if (isSingle) pumps.first.name]),
+              ),
+              if (isSingle) toggle(0),
             ],
           ),
-        Divider(
-          height: 1,
-          thickness: 0.5,
-          color: colorScheme.outlineVariant.withOpacity(0.3),
-        ),
-      ],
+          if (!isSingle)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 6),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    for (var i = 0; i < pumps.length; i++)
+                      _pumpChip(context, pumps[i].name, toggle(i)),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _pumpChip(BuildContext context, String name, Widget toggle) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 3, 6, 3),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: colorScheme.outlineVariant),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              name,
+              style: TextStyle(fontSize: 11.5, color: colorScheme.onSurface),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 8),
+          toggle,
+        ],
+      ),
     );
   }
 
@@ -2013,7 +2027,6 @@ class _PreferenceMainScreenState extends State<PreferenceMainScreen>
   }
 
   Widget _buildIcon(int categoryIndex, int settingIndex, List settingList) {
-    final colorScheme = Theme.of(context).colorScheme;
     final type = settingList[categoryIndex].type;
     IconData iconData = Icons.tune_rounded;
 
@@ -2037,21 +2050,7 @@ class _PreferenceMainScreenState extends State<PreferenceMainScreen>
       iconData = additionalSettingsIcons[settingIndex];
     }
 
-    return Container(
-      width: 32,
-      height: 32,
-      decoration: BoxDecoration(
-        color: colorScheme.primaryContainer.withOpacity(0.4),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Center(
-        child: Icon(
-          iconData,
-          color: colorScheme.primary,
-          size: 17,
-        ),
-      ),
-    );
+    return _tileIcon(context, iconData);
   }
 
   dynamic _getSubTitle(
@@ -3366,6 +3365,64 @@ String? _getUnitSuffix(String title) {
   return null;
 }
 
+Widget _tileIcon(BuildContext context, IconData icon) {
+  final colorScheme = Theme.of(context).colorScheme;
+  return Container(
+    width: 28,
+    height: 28,
+    decoration: BoxDecoration(
+      color: colorScheme.surfaceContainer,
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: Icon(icon, color: colorScheme.primary, size: 15),
+  );
+}
+
+Widget _tileTitle(BuildContext context, String title, List<String> subTitles) {
+  final colorScheme = Theme.of(context).colorScheme;
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Text(
+        title,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: colorScheme.onSurface,
+        ),
+      ),
+      for (final sub in subTitles)
+        Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: Text(
+            sub,
+            style: TextStyle(fontSize: 10.5, color: colorScheme.onSurfaceVariant),
+          ),
+        ),
+    ],
+  );
+}
+
+Widget _compactSwitch(BuildContext context,
+    {required bool value, required ValueChanged<bool> onChanged}) {
+  final colorScheme = Theme.of(context).colorScheme;
+  return SizedBox(
+    width: 34,
+    height: 22,
+    child: FittedBox(
+      fit: BoxFit.contain,
+      child: Switch(
+        value: value,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        activeThumbColor: colorScheme.onPrimary,
+        activeTrackColor: colorScheme.primary,
+        onChanged: onChanged,
+      ),
+    ),
+  );
+}
+
 Widget buildPopUpMenuButton({
   required BuildContext context,
   required List<String> dataList,
@@ -3410,17 +3467,24 @@ Widget buildCustomListTileWidget(
       double fullWidth = 400,
       double halfWidth = 190}) {
   debugPrint("$title == $widgetType ");
-  final colorScheme = Theme.of(context).colorScheme;
-  const mono = TextStyle(
-      fontFamily: 'monospace', fontSize: 13, fontWeight: FontWeight.w600);
+  if (display == false) return const SizedBox.shrink();
 
-  Widget filledBox({required Widget child}) => Container(
-    width: double.infinity,
-    height: 38,
-    padding: const EdgeInsets.symmetric(horizontal: 10),
-    alignment: Alignment.centerLeft,
+  final colorScheme = Theme.of(context).colorScheme;
+  final valueStyle = TextStyle(
+    fontSize: 12.5,
+    fontWeight: FontWeight.w600,
+    color: colorScheme.onSurface,
+  );
+
+  Widget outlinedBox({required double width, required Widget child}) => Container(
+    width: width,
+    height: 26,
+    alignment: Alignment.center,
     decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerLow, borderRadius: BorderRadius.circular(8)),
+      color: colorScheme.surface,
+      borderRadius: BorderRadius.circular(8),
+      border: Border.all(color: colorScheme.outlineVariant),
+    ),
     child: child,
   );
 
@@ -3428,15 +3492,14 @@ Widget buildCustomListTileWidget(
   switch (widgetType) {
     case 1:
     case 4:
-      customWidget = Container(
-        height: 38,
-        decoration: BoxDecoration(
-            color: colorScheme.surfaceContainerLow, borderRadius: BorderRadius.circular(8)),
+      customWidget = outlinedBox(
+        width: 76,
         child: TextFormField(
           key: Key(title),
           enabled: enabled,
           initialValue: value is String ? value : "",
-          style: mono.copyWith(color: colorScheme.onSurface),
+          style: valueStyle,
+          textAlignVertical: TextAlignVertical.center,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           inputFormatters:
           (widgetType == 1 && AppConstants.gemModelList.contains(modelId))
@@ -3446,13 +3509,15 @@ Widget buildCustomListTileWidget(
             hintText: "000",
             suffixText: _getUnitSuffix(title),
             suffixStyle: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.bold,
-              color: colorScheme.onSurfaceVariant,
-            ),
+                fontSize: 10.5, color: colorScheme.onSurfaceVariant),
             isDense: true,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            filled: false,
+            contentPadding:
+            const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
             border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
+            disabledBorder: InputBorder.none,
           ),
           onTapOutside: (_) => FocusScope.of(context).unfocus(),
           onChanged: (newValue) => onValueChange?.call(newValue),
@@ -3460,17 +3525,17 @@ Widget buildCustomListTileWidget(
       );
       break;
     case 2:
-      customWidget = Switch(
+      customWidget = _compactSwitch(
+        context,
         value: enabled ? (value != "" ? value : false) ?? false : false,
-        activeThumbColor: colorScheme.onPrimary,
-        activeTrackColor: colorScheme.primary,
         onChanged: (newValue) {
           if (enabled) onValueChange?.call(newValue);
         },
       );
       break;
     case 3:
-      customWidget = filledBox(
+      customWidget = outlinedBox(
+        width: 84,
         child: enabled
             ? CustomNativeTimePicker(
           initialValue: value is String ? value : "00:00:00",
@@ -3478,11 +3543,21 @@ Widget buildCustomListTileWidget(
           onChanged: (newValue) => onValueChange?.call(newValue),
           modelId: 1,
         )
-            : Text(value ?? "00:00:00", style: mono.copyWith(color: colorScheme.onSurface)),
+            : Text(value ?? "00:00:00", style: valueStyle),
       );
       break;
     case 6:
-      customWidget = filledBox(child: Text(value ?? "Wait", style: mono.copyWith(color: colorScheme.onSurface)));
+      customWidget = Container(
+        constraints:
+        const BoxConstraints(minWidth: 90, maxWidth: 180, minHeight: 26),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: colorScheme.surface,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: colorScheme.outlineVariant),
+        ),
+        child: Text(value ?? "Wait", style: valueStyle),
+      );
       break;
     case 7:
       customWidget = buildPopUpMenuButton(
@@ -3491,163 +3566,45 @@ Widget buildCustomListTileWidget(
         onSelected: (newValue) {
           if (enabled) onValueChange?.call(newValue);
         },
-        child: filledBox(
+        child: outlinedBox(
+          width: 80,
           child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Expanded(
-                child: Text(
-                  '$value',
-                  style: mono.copyWith(color: colorScheme.onSurface),
-                  overflow: TextOverflow.ellipsis,
-                ),
+              Flexible(
+                child: Text('$value',
+                    style: valueStyle, overflow: TextOverflow.ellipsis),
               ),
-              Icon(Icons.arrow_drop_down, color: colorScheme.onSurfaceVariant, size: 18),
+              Icon(Icons.arrow_drop_down,
+                  color: colorScheme.onSurfaceVariant, size: 18),
             ],
           ),
         ),
       );
       break;
     default:
-      customWidget = Text('Unsupported Widget Type: $widgetType');
+      customWidget = SizedBox(
+          width: 120, child: Text('Unsupported Widget Type: $widgetType'));
       break;
   }
 
-  if (display == false) return const SizedBox.shrink();
+  final description = widgetType == 2 ? _titleDescription(title) : null;
 
-  final description = _titleDescription(title);
-  final isSwitch = widgetType == 2;
-  final showLeading = leading is! SizedBox;
-
-  final Widget body = LayoutBuilder(
-    builder: (context, constraints) {
-      final isCompact = constraints.maxWidth < 360;
-
-      if (isSwitch) {
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-          child: Row(
-            children: [
-              if (showLeading) ...[leading, const SizedBox(width: 10)],
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      title,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                        color: colorScheme.onSurface,
-                      ),
-                    ),
-                    if (description != null) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        description,
-                        style: TextStyle(
-                          color: colorScheme.onSurfaceVariant,
-                          fontSize: 11.5,
-                        ),
-                      ),
-                    ],
-                    if (subTitle != null) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        subTitle,
-                        style: TextStyle(
-                          color: colorScheme.onSurfaceVariant,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(width: 12),
-              if (showTrailing) customWidget,
-            ],
-          ),
-        );
-      }
-
-      // Non-switch inputs (Numeric input, Time picker, Popup menu)
-      if (isCompact) {
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  if (showLeading) ...[leading, const SizedBox(width: 8)],
-                  Expanded(
-                    child: Text(
-                      title,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: colorScheme.onSurface,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              if (subTitle != null) ...[
-                const SizedBox(height: 2),
-                Text(
-                  subTitle,
-                  style: TextStyle(
-                    color: colorScheme.onSurfaceVariant,
-                    fontSize: 11,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 6),
-              if (showTrailing) SizedBox(width: double.infinity, child: customWidget),
-            ],
-          ),
-        );
-      }
-
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-        child: Row(
-          children: [
-            if (showLeading) ...[leading, const SizedBox(width: 10)],
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: colorScheme.onSurface,
-                    ),
-                  ),
-                  if (subTitle != null) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      subTitle,
-                      style: TextStyle(
-                        color: colorScheme.onSurfaceVariant,
-                        fontSize: 11,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            if (showTrailing) SizedBox(width: 120, child: customWidget),
-          ],
+  final body = ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: 38),
+    child: Row(
+      children: [
+        if (leading is! SizedBox) ...[leading, const SizedBox(width: 10)],
+        Expanded(
+          child: _tileTitle(context, title, [
+            if (description != null) description,
+            if (subTitle != null) subTitle,
+          ]),
         ),
-      );
-    },
+        const SizedBox(width: 10),
+        if (showTrailing) customWidget,
+      ],
+    ),
   );
 
   return Visibility(

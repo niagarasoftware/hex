@@ -73,6 +73,15 @@ class _ZoneCyclicLogState extends State<ZoneCyclicLog> {
           (_columnGap * (_columns.length - 1)) +
           32;
 
+  // ------------------------------------------------------------
+  // THEME COLORS
+  // ------------------------------------------------------------
+
+  Color get _primary => Theme.of(context).colorScheme.primary;
+
+  // Use application theme color instead of light blue.
+  Color get _lightBlue => _primary;
+
   @override
   void initState() {
     super.initState();
@@ -201,6 +210,10 @@ class _ZoneCyclicLogState extends State<ZoneCyclicLog> {
               ),
               maxDate: DateTime.now(),
               showNavigationArrow: true,
+              startRangeSelectionColor: _primary,
+              endRangeSelectionColor: _primary,
+              rangeSelectionColor: _primary.withAlpha(40),
+              todayHighlightColor: _primary,
             ),
           ),
           actions: [
@@ -265,13 +278,10 @@ class _ZoneCyclicLogState extends State<ZoneCyclicLog> {
 
       final zone = Map<String, dynamic>.from(item);
 
-      final int zoneNumber =
-      _getZoneNumber(zone['zone']);
+      final int zoneNumber = _getZoneNumber(zone['zone']);
 
       if (zoneNumber == 0) continue;
 
-      // Same date-la same zone number repeat aana
-      // first entry mattum retain aagum.
       uniqueZones.putIfAbsent(
         zoneNumber,
             () => zone,
@@ -400,8 +410,11 @@ class _ZoneCyclicLogState extends State<ZoneCyclicLog> {
           ),
           content: TextField(
             controller: fileNameController,
-            decoration: const InputDecoration(
-              border: OutlineInputBorder(),
+            decoration: InputDecoration(
+              border: const OutlineInputBorder(),
+              focusedBorder: OutlineInputBorder(
+                borderSide: BorderSide(color: _primary, width: 2),
+              ),
             ),
           ),
           actions: [
@@ -415,10 +428,10 @@ class _ZoneCyclicLogState extends State<ZoneCyclicLog> {
 
                 await _downloadExcel(name);
               },
-              child: const Text(
+              child: Text(
                 'Download Excel',
                 style: TextStyle(
-                  color: Color(0xFF5B21B6),
+                  color: _primary,
                   fontSize: 16,
                   fontWeight: FontWeight.bold,
                 ),
@@ -426,7 +439,7 @@ class _ZoneCyclicLogState extends State<ZoneCyclicLog> {
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF5B21B6),
+                backgroundColor: _primary,
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 14,
@@ -620,6 +633,9 @@ class _ZoneCyclicLogState extends State<ZoneCyclicLog> {
         return;
       }
 
+      final pdfcore.PdfColor pdfPrimary =
+      pdfcore.PdfColor.fromInt(_primary.value);
+
       final pw.Document pdf = pw.Document();
 
       pdf.addPage(
@@ -650,8 +666,8 @@ class _ZoneCyclicLogState extends State<ZoneCyclicLog> {
                   fontWeight: pw.FontWeight.bold,
                   color: pdfcore.PdfColors.white,
                 ),
-                headerDecoration: const pw.BoxDecoration(
-                  color: pdfcore.PdfColors.teal,
+                headerDecoration: pw.BoxDecoration(
+                  color: pdfPrimary,
                 ),
                 cellStyle: const pw.TextStyle(fontSize: 7),
                 cellAlignment: pw.Alignment.centerLeft,
@@ -731,8 +747,10 @@ class _ZoneCyclicLogState extends State<ZoneCyclicLog> {
             _buildTopBar(),
             Expanded(
               child: isLoading
-                  ? const Center(
-                child: CircularProgressIndicator(),
+                  ? Center(
+                child: CircularProgressIndicator(
+                  color: _primary,
+                ),
               )
                   : pageRows.isEmpty
                   ? const Center(
@@ -775,26 +793,26 @@ class _ZoneCyclicLogState extends State<ZoneCyclicLog> {
       color: Colors.white,
       child: Row(
         children: [
-          const Icon(
+          Icon(
             Icons.date_range,
             size: 18,
-            color: Color(0xFF5B21B6),
+            color: _primary,
           ),
           const SizedBox(width: 6),
           Text(
             range,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w600,
-              color: Color(0xFF5B21B6),
+              color: _primary,
             ),
           ),
           const Spacer(),
           IconButton(
             tooltip: 'Refresh',
-            icon: const Icon(
+            icon: Icon(
               Icons.refresh,
-              color: Color(0xFF5B21B6),
+              color: _primary,
             ),
             onPressed: getData,
           ),
@@ -808,9 +826,6 @@ class _ZoneCyclicLogState extends State<ZoneCyclicLog> {
   // ------------------------------------------------------------
 
   Widget _buildTable(List<Map<String, dynamic>> pageRows) {
-    const Color headBg =
-    Color(0xFFEDE9FE);
-
     return Container(
       margin: const EdgeInsets.all(8),
       decoration: BoxDecoration(
@@ -846,23 +861,25 @@ class _ZoneCyclicLogState extends State<ZoneCyclicLog> {
               width: _tableWidth,
               child: Column(
                 children: [
+                  // GENERAL HEADER - THEME COLOR
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 16,
                       vertical: 14,
                     ),
-                    color: headBg,
+                    color: _primary,
                     child: const Text(
                       'General',
                       style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
-                        color: Color(0xFF5B21B6),
+                        color: Colors.white,
                       ),
                     ),
                   ),
 
+                  // COLUMN HEADER - KEEP LIGHT BACKGROUND
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 16,
@@ -937,7 +954,7 @@ class _ZoneCyclicLogState extends State<ZoneCyclicLog> {
   }
 
   // ------------------------------------------------------------
-  // DATE SUMMARY ROW
+  // DATE SUMMARY ROW - THEME COLOR
   // ------------------------------------------------------------
 
   Widget _dateGroupRow(Map<String, dynamic> date) {
@@ -947,7 +964,7 @@ class _ZoneCyclicLogState extends State<ZoneCyclicLog> {
         horizontal: 16,
         vertical: 12,
       ),
-      color: const Color(0xFFEDE9FE),
+      color: _primary,
       child: Wrap(
         spacing: 12,
         runSpacing: 8,
@@ -958,7 +975,7 @@ class _ZoneCyclicLogState extends State<ZoneCyclicLog> {
             style: const TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.bold,
-              color: Color(0xFF5B21B6),
+              color: Colors.white,
             ),
           ),
           _summaryChip(
@@ -979,24 +996,27 @@ class _ZoneCyclicLogState extends State<ZoneCyclicLog> {
   }
 
   // ------------------------------------------------------------
-  // SUMMARY CHIP
+  // SUMMARY CHIP - TRANSPARENT WHITE
   // ------------------------------------------------------------
 
   Widget _summaryChip(String title, String value) {
     return Container(
       padding: const EdgeInsets.symmetric(
         horizontal: 10,
-        vertical: 4,
+        vertical: 5,
       ),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: Colors.white.withOpacity(0.15),
         borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: Colors.white.withOpacity(0.35),
+        ),
       ),
       child: RichText(
         text: TextSpan(
           style: const TextStyle(
             fontSize: 12,
-            color: Colors.black54,
+            color: Colors.white,
           ),
           children: [
             TextSpan(text: '$title: '),
@@ -1004,7 +1024,7 @@ class _ZoneCyclicLogState extends State<ZoneCyclicLog> {
               text: value,
               style: const TextStyle(
                 fontWeight: FontWeight.bold,
-                color: Colors.black,
+                color: Colors.white,
               ),
             ),
           ],
@@ -1083,8 +1103,7 @@ class _ZoneCyclicLogState extends State<ZoneCyclicLog> {
       int end,
       int totalPages,
       ) {
-    const Color barColor =
-        Color(0xFF5B21B6);
+    final Color barColor = _primary;
 
     Widget pageBtn(IconData icon, VoidCallback? onTap) {
       return InkWell(
@@ -1166,10 +1185,11 @@ class _ZoneCyclicLogState extends State<ZoneCyclicLog> {
               height: 48,
               color: Colors.white,
               child: isDownloading
-                  ? const Padding(
-                padding: EdgeInsets.all(14),
+                  ? Padding(
+                padding: const EdgeInsets.all(14),
                 child: CircularProgressIndicator(
                   strokeWidth: 2,
+                  color: _primary,
                 ),
               )
                   : const Icon(
