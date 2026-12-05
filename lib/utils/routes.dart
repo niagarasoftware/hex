@@ -4,11 +4,14 @@ import '../views/screen_controller.dart';
 import '../views/common/login/login_screen.dart';
 import '../views/splash_screen.dart';
 
+import '../views/dealer_dashboard/dealer_dashboard_page.dart';
+
 class Routes {
   static const String flash = '/';
   static const String login = '/login';
   static const String loginOtp = '/login';
   static const String dashboard = '/dashboard';
+  static const String dealerDashboard = '/dealerDashboard';
 
   static Route<dynamic> generateRoute(RouteSettings settings) {
     switch (settings.name) {
@@ -26,6 +29,11 @@ class Routes {
       case Routes.dashboard:
         return MaterialPageRoute(
           builder: (_) => const ScreenController(),
+          settings: settings,
+        );
+      case Routes.dealerDashboard:
+        return MaterialPageRoute(
+          builder: (_) => const DealerDashboardPage(),
           settings: settings,
         );
       default:

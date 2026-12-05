@@ -178,20 +178,22 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           const SizedBox(height: 16),
 
           // 2. STRATEGY CONFIGURATION CONTROL CARDS (Row of 4 Cards)
-          _buildConfigurationCardsRow(
-            context: context,
-            schedule: schedule,
-            scheduleType: scheduleType,
-            isForceToEndDate: isForceToEndDate,
-            startDate: startDate,
-            endDate: endDate,
-            firstDate: firstDate,
-            noOfDays: noOfDays,
-            runDays: runDays,
-            skipDays: skipDays,
-            rtcType: rtcType,
-          ),
-          const SizedBox(height: 20),
+          if (scheduleType != irrigationProgramProvider.scheduleTypes[0]) ...[
+            _buildConfigurationCardsRow(
+              context: context,
+              schedule: schedule,
+              scheduleType: scheduleType,
+              isForceToEndDate: isForceToEndDate,
+              startDate: startDate,
+              endDate: endDate,
+              firstDate: firstDate,
+              noOfDays: noOfDays,
+              runDays: runDays,
+              skipDays: skipDays,
+              rtcType: rtcType,
+            ),
+            const SizedBox(height: 20),
+          ],
 
           // 3. REAL-TIME CLOCK (RTC) TRIGGERS CONTAINER CARD
           if (noScheduleCondition)
@@ -696,6 +698,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   }) {
     final rtcMap = functionCondition is Map ? functionCondition : rtcType.rtc;
     final keys = rtcMap.keys.toList();
+    final isWideHeader = MediaQuery.of(context).size.width >= 800;
 
     return Container(
       padding: const EdgeInsets.all(24),
@@ -715,11 +718,98 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Section Header
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Row(
+          if (isWideHeader)
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: activeBgLavender,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(Icons.alarm_rounded, color: primaryPurple, size: 22),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              "Real-Time Clock (RTC) Triggers",
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                                color: textDark,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              "Program hardware time-synchronized trigger channels and recurring execution sequences.",
+                              style: TextStyle(fontSize: 13, color: textMuted),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Row(
+                  children: [
+                    OutlinedButton(
+                      onPressed: () {},
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: Color(0xFFE2E8F0)),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      ),
+                      child: Text(
+                        "Select",
+                        style: TextStyle(color: textDark, fontWeight: FontWeight.w600, fontSize: 13),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      onPressed: () => clearRtcTabs(functionCondition),
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: Color(0xFFFEE2E8)),
+                        backgroundColor: const Color(0xFFFEF2F2),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      ),
+                      icon: const Icon(Icons.delete_outline, size: 16, color: Color(0xFFDC2626)),
+                      label: const Text(
+                        "Clear",
+                        style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w600, fontSize: 13),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.icon(
+                      onPressed: () => addTab(functionCondition),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: primaryPurple,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      ),
+                      icon: const Icon(Icons.add, size: 16, color: Colors.white),
+                      label: const Text(
+                        "Add RTC Trigger",
+                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            )
+          else
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
                     Container(
                       padding: const EdgeInsets.all(10),
@@ -729,7 +819,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                       ),
                       child: Icon(Icons.alarm_rounded, color: primaryPurple, size: 22),
                     ),
-                    const SizedBox(width: 14),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -737,70 +827,72 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                           Text(
                             "Real-Time Clock (RTC) Triggers",
                             style: TextStyle(
-                              fontSize: 18,
+                              fontSize: 16,
                               fontWeight: FontWeight.bold,
                               color: textDark,
                             ),
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            "Program hardware time-synchronized trigger channels and recurring execution sequences.",
-                            style: TextStyle(fontSize: 13, color: textMuted),
+                            "Program hardware time-synchronized trigger channels.",
+                            style: TextStyle(fontSize: 12, color: textMuted),
                           ),
                         ],
                       ),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(width: 16),
-              Row(
-                children: [
-                  OutlinedButton(
-                    onPressed: () {},
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: Color(0xFFE2E8F0)),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    ),
-                    child: Text(
-                      "Select",
-                      style: TextStyle(color: textDark, fontWeight: FontWeight.w600, fontSize: 13),
-                    ),
+                const SizedBox(height: 14),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      OutlinedButton(
+                        onPressed: () {},
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: Color(0xFFE2E8F0)),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        ),
+                        child: Text(
+                          "Select",
+                          style: TextStyle(color: textDark, fontWeight: FontWeight.w600, fontSize: 13),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: () => clearRtcTabs(functionCondition),
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: Color(0xFFFEE2E8)),
+                          backgroundColor: const Color(0xFFFEF2F2),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        ),
+                        icon: const Icon(Icons.delete_outline, size: 16, color: Color(0xFFDC2626)),
+                        label: const Text(
+                          "Clear",
+                          style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w600, fontSize: 13),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton.icon(
+                        onPressed: () => addTab(functionCondition),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: primaryPurple,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        ),
+                        icon: const Icon(Icons.add, size: 16, color: Colors.white),
+                        label: const Text(
+                          "Add RTC Trigger",
+                          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  OutlinedButton.icon(
-                    onPressed: () => clearRtcTabs(functionCondition),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: Color(0xFFFEE2E8)),
-                      backgroundColor: const Color(0xFFFEF2F2),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    ),
-                    icon: const Icon(Icons.delete_outline, size: 16, color: Color(0xFFDC2626)),
-                    label: const Text(
-                      "Clear",
-                      style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w600, fontSize: 13),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton.icon(
-                    onPressed: () => addTab(functionCondition),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: primaryPurple,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    ),
-                    icon: const Icon(Icons.add, size: 16, color: Colors.white),
-                    label: const Text(
-                      "Add RTC Trigger",
-                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
+                ),
+              ],
+            ),
           const SizedBox(height: 24),
 
           // RTC Channels List

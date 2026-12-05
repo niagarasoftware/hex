@@ -5,12 +5,20 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../../../StateManagement/mqtt_payload_provider.dart';
+import '../../../../flavors.dart';
 import '../../../../models/customer/extensions/program_extensions.dart';
 import '../../../../models/customer/fertilizer_site_live_model.dart';
 import '../../../../models/customer/site_model.dart';
 import 'package:hex/providers/user_provider.dart';
 import 'package:hex/utils/enums.dart';
+import '../../../../modules/bluetooth_low_energy/state_management/ble_service.dart';
+import '../../../../modules/bluetooth_low_energy/view/node_connection_page.dart';
+import '../../../../repository/repository.dart';
+import '../../../../services/bluetooth/bluetooth_ble_service.dart';
+import '../../../../services/bluetooth/bluetooth_classic_service.dart';
 import '../../../../services/communication_service.dart';
+import '../../../../services/http_service.dart';
+import '../../../../services/mqtt_service.dart';
 import '../../../../utils/constants.dart';
 import '../../../../utils/formatters.dart';
 import '../../../../utils/helpers/mc_permission_helper.dart';
@@ -23,9 +31,12 @@ import '../../../customer/home_sub_classes/next_schedule.dart';
 import '../../../customer/scheduled_program/scheduled_program_wide.dart';
 import '../../../customer/scheduled_program/widgets/program_updater.dart';
 import '../../../customer/widgets/my_material_button.dart';
+import '../../../customer/widgets/valve_sensors_popover.dart';
 import 'aquaculture_line.dart';
+import 'fertilizer_live_panel.dart';
 import 'irrigation_line_wide.dart';
 import 'oms_line.dart';
+import 'sensor_popover_content.dart';
 import 'valve_status_legend.dart';
 import '../../../../modules/IrrigationProgram/view/program_library.dart';
 import '../../../../modules/irrigation_report/repository/irrigation_repository.dart';
@@ -39,6 +50,7 @@ class _ValveDisplayData {
   final int status;
   final int completePercent;
   final bool isRunning;
+  final ValveModel? valve;
 
   _ValveDisplayData({
     required this.name,
@@ -47,16 +59,21 @@ class _ValveDisplayData {
     required this.status,
     required this.completePercent,
     required this.isRunning,
+    this.valve,
   });
 }
 
 class _PumpDisplayData {
   final String name;
   final int status;
+  final PumpModel? pump;
+  final bool isSourcePump;
 
   _PumpDisplayData({
     required this.name,
     required this.status,
+    this.pump,
+    this.isSourcePump = true,
   });
 }
 
@@ -634,20 +651,20 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
   // Get last completed or most recent program data when no active live irrigation
   RunningProgramData? _getLastCompletedOrRecentProgram(
       MqttPayloadProvider mqttProvider) {
+    if (widget.viewModel.isNotCommunicate) return null;
     final programs = widget.masterController.programList;
     if (programs.isEmpty) return null;
 
-    // 1. Look for program with highest percentage or completed
+    // 1. Look for program with highest real percentage > 0
     ProgramList? candidateProg;
-    int maxPct = -1;
+    int maxPct = 0;
     for (final p in programs) {
-      if (p.programStatusPercentage > maxPct && p.programStatusPercentage > 0) {
+      if (p.programStatusPercentage > maxPct) {
         maxPct = p.programStatusPercentage;
         candidateProg = p;
       }
     }
-    // If none has percentage > 0, pick the first program
-    candidateProg ??= programs.first;
+    if (candidateProg == null || maxPct <= 0) return null;
 
     final String lineSNo = candidateProg.irrigationLine.isNotEmpty
         ? candidateProg.irrigationLine[0].toString()
@@ -655,31 +672,25 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     final matchedLine = _findLine(lineSNo, candidateProg.programName);
     final isLine2 = candidateProg.programName.toLowerCase().contains('line2') ||
         candidateProg.programName.toLowerCase().contains('line 2') ||
-        candidateProg.serialNumber == 2 ||
-        candidateProg.serialNumber == 3 ||
         lineSNo.startsWith('2');
 
-    // Sequence & zone info
-    final seqCount = candidateProg.sequence.isNotEmpty
-        ? candidateProg.sequence.length
-        : (isLine2 ? 11 : 14);
+    // Sequence & zone info from actual configured sequence
+    final seqCount = candidateProg.sequence.length;
     String seqName = 'Sequence 1.1';
-    String setDur = isLine2 ? '01:30:00' : '00:20:00';
     if (candidateProg.sequence.isNotEmpty) {
       final s = candidateProg.sequence.first;
       seqName = s.name.isNotEmpty ? s.name : 'Sequence ${s.sNo}';
     }
 
-    // Started time
+    // Started time (real start time only, no hardcoded fallback)
     String startedStr = '--:--';
     if (candidateProg.startDate.isNotEmpty && candidateProg.startDate != '-') {
       final formattedTime = candidateProg.startTime.contains(':')
           ? MyFunction().convert24HourTo12Hour(candidateProg.startTime)
           : candidateProg.startTime;
-      startedStr = formattedTime;
-    }
-    if (startedStr == '--:--' || startedStr.isEmpty) {
-      startedStr = '12:05 PM';
+      if (formattedTime.isNotEmpty) {
+        startedStr = formattedTime;
+      }
     }
 
     final waterUsedStr = _extractWaterUsed(matchedLine, mqttProvider, isLine2);
@@ -688,11 +699,9 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
             waterUsedStr != '0.00 l/h' &&
             waterUsedStr != '0 L')
         ? waterUsedStr
-        : (isLine2 ? '56016.00 l/h' : '52596.00 l/h');
+        : '--';
 
-    final pct = candidateProg.programStatusPercentage > 0
-        ? candidateProg.programStatusPercentage.toDouble()
-        : 100.0;
+    final pct = candidateProg.programStatusPercentage.toDouble();
 
     final reasonStr =
         MyFunction().getContentByCode(candidateProg.startStopReason);
@@ -704,16 +713,16 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
       sequenceName: seqName,
       lineSNo: lineSNo,
       lineName: matchedLine?.name ?? 'Irrigation Line $lineSNo',
-      zone: '$seqCount/$seqCount',
+      zone: seqCount > 0 ? '$seqCount/$seqCount' : '--',
       startedAt: startedStr,
-      setDurationOrFlow: setDur,
+      setDurationOrFlow: '--',
       remainingTime: '00:00:00',
-      avgFlowRate: isLine2 ? '15.56 l/s' : '14.61 l/s',
+      avgFlowRate: '--',
       waterUsed: displayWater,
-      timeUsed: setDur,
+      timeUsed: '--',
       progressPercentage: pct,
       isPaused: false,
-      runReason: reasonStr.isNotEmpty ? reasonStr : 'Turned On Manually',
+      runReason: reasonStr.isNotEmpty ? reasonStr : 'Completed',
     );
   }
 
@@ -1053,12 +1062,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     final loggedInUser = userProvider.loggedInUser;
     final viewedCustomer = userProvider.viewedCustomer;
 
-    // Display Back button when Dealer or Admin is viewing a customer dashboard
-    final bool showBackButton =
-        (loggedInUser.role == UserRole.admin ||
-            loggedInUser.role == UserRole.dealer ||
-            viewedCustomer != null) &&
-        (viewedCustomer != null || loggedInUser.role != UserRole.customer);
+    // Display Back button when viewing a customer or sub-user dashboard in hierarchical navigation
+    final bool showBackButton = userProvider.viewedCustomer != null;
 
     final vm = widget.viewModel;
     final siteList = vm.mySiteList.data;
@@ -1082,9 +1087,10 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
       formattedSyncTime = 'Last sync - $_currentTime';
     }
 
-    final backButtonWidget = showBackButton ? _buildBackButton(context, userProvider) : null;
+    final backButtonWidget =
+        showBackButton ? _buildBackButton(context, userProvider) : null;
     final siteWidget = _buildSiteDropdownPill(siteList, currentSite, vm);
-    final lineWidget = _buildLineDropdownPill(lineList, vm);
+    //final lineWidget = _buildLineDropdownPill(lineList, vm);
     final refreshWidget = _buildRefreshButton(vm);
     final timeWidget = _buildDateTimePill(formattedSyncTime);
     final statusWidget = _buildSystemStatusPill();
@@ -1102,8 +1108,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                 const SizedBox(width: 10),
               ],
               siteWidget,
-              const SizedBox(width: 10),
-              lineWidget,
+              // const SizedBox(width: 10),
+              // lineWidget,
             ],
           ),
           const SizedBox(height: 10),
@@ -1131,7 +1137,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         ],
         siteWidget,
         const SizedBox(width: 10),
-        lineWidget,
+        // lineWidget,
         const Spacer(),
         refreshWidget,
         const SizedBox(width: 10),
@@ -1283,78 +1289,78 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     );
   }
 
-  Widget _buildLineDropdownPill(
-      List<dynamic> lineList, CustomerScreenControllerViewModel vm) {
-    final currentLineName = vm.myCurrentIrrLine.isNotEmpty &&
-            vm.myCurrentIrrLine != 'No Line Available'
-        ? vm.myCurrentIrrLine
-        : 'All Crops';
+  // Widget _buildLineDropdownPill(
+  //     List<dynamic> lineList, CustomerScreenControllerViewModel vm) {
+  //   final currentLineName = vm.myCurrentIrrLine.isNotEmpty &&
+  //           vm.myCurrentIrrLine != 'No Line Available'
+  //       ? vm.myCurrentIrrLine
+  //       : 'All Crops';
 
-    return Container(
-      height: 38,
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-        boxShadow: const [
-          BoxShadow(
-              color: Color(0x05000000), blurRadius: 4, offset: Offset(0, 1)),
-        ],
-      ),
-      child: (lineList.length > 1)
-          ? DropdownButtonHideUnderline(
-              child: DropdownButton<int>(
-                value: (vm.lIndex >= 0 && vm.lIndex < lineList.length)
-                    ? vm.lIndex
-                    : 0,
-                isDense: true,
-                icon: const Padding(
-                  padding: EdgeInsets.only(left: 4),
-                  child: Icon(Icons.arrow_drop_down,
-                      size: 18, color: Color(0xFF64748B)),
-                ),
-                items: List.generate(lineList.length, (index) {
-                  final line = lineList[index];
-                  return DropdownMenuItem<int>(
-                    value: index,
-                    child: Text(
-                      line.name as String,
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFF1E293B),
-                      ),
-                    ),
-                  );
-                }),
-                onChanged: (selectedIndex) {
-                  if (selectedIndex != null) {
-                    vm.lineOnChanged(selectedIndex);
-                  }
-                },
-                dropdownColor: Colors.white,
-                focusColor: Colors.transparent,
-              ),
-            )
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  currentLineName,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w500,
-                    color: Color(0xFF1E293B),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                const Icon(Icons.arrow_drop_down,
-                    size: 18, color: Color(0xFF64748B)),
-              ],
-            ),
-    );
-  }
+  //   return Container(
+  //     height: 38,
+  //     padding: const EdgeInsets.symmetric(horizontal: 14),
+  //     decoration: BoxDecoration(
+  //       color: Colors.white,
+  //       borderRadius: BorderRadius.circular(20),
+  //       border: Border.all(color: const Color(0xFFE2E8F0)),
+  //       boxShadow: const [
+  //         BoxShadow(
+  //             color: Color(0x05000000), blurRadius: 4, offset: Offset(0, 1)),
+  //       ],
+  //     ),
+  //     child: (lineList.length > 1)
+  //         ? DropdownButtonHideUnderline(
+  //             child: DropdownButton<int>(
+  //               value: (vm.lIndex >= 0 && vm.lIndex < lineList.length)
+  //                   ? vm.lIndex
+  //                   : 0,
+  //               isDense: true,
+  //               icon: const Padding(
+  //                 padding: EdgeInsets.only(left: 4),
+  //                 child: Icon(Icons.arrow_drop_down,
+  //                     size: 18, color: Color(0xFF64748B)),
+  //               ),
+  //               items: List.generate(lineList.length, (index) {
+  //                 final line = lineList[index];
+  //                 return DropdownMenuItem<int>(
+  //                   value: index,
+  //                   child: Text(
+  //                     line.name as String,
+  //                     style: const TextStyle(
+  //                       fontSize: 12.5,
+  //                       fontWeight: FontWeight.w500,
+  //                       color: Color(0xFF1E293B),
+  //                     ),
+  //                   ),
+  //                 );
+  //               }),
+  //               onChanged: (selectedIndex) {
+  //                 if (selectedIndex != null) {
+  //                   vm.lineOnChanged(selectedIndex);
+  //                 }
+  //               },
+  //               dropdownColor: Colors.white,
+  //               focusColor: Colors.transparent,
+  //             ),
+  //           )
+  //         : Row(
+  //             mainAxisSize: MainAxisSize.min,
+  //             children: [
+  //               Text(
+  //                 currentLineName,
+  //                 style: const TextStyle(
+  //                   fontSize: 12.5,
+  //                   fontWeight: FontWeight.w500,
+  //                   color: Color(0xFF1E293B),
+  //                 ),
+  //               ),
+  //               const SizedBox(width: 4),
+  //               const Icon(Icons.arrow_drop_down,
+  //                   size: 18, color: Color(0xFF64748B)),
+  //             ],
+  //           ),
+  //   );
+  // }
 
   Widget _buildSearchPill() {
     return Container(
@@ -1467,9 +1473,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
   ) {
     final alarms = vm.alarmDL.isNotEmpty ? vm.alarmDL : mqttProvider.alarmDL;
     final validAlarms = alarms.where((a) => a.trim().isNotEmpty).toList();
-    final count = validAlarms.isNotEmpty
-        ? validAlarms.length
-        : 1; // 1 active alert for sample/real
+    final count = validAlarms.length;
 
     return Container(
       height: 38,
@@ -1596,7 +1600,9 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
   Widget _buildGreetingAndActions(bool isMiddle) {
     final displayName = widget.userName.isNotEmpty ? widget.userName : 'Siva';
     final userPvd = Provider.of<UserProvider>(context, listen: false);
-    final userId = userPvd.loggedInUser.id != 0 ? userPvd.loggedInUser.id : widget.customerId;
+    final userId = userPvd.loggedInUser.id != 0
+        ? userPvd.loggedInUser.id
+        : widget.customerId;
     String tabSubtitle;
     if (widget.viewModel.isNotCommunicate) {
       tabSubtitle =
@@ -1662,7 +1668,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                       deviceId: widget.deviceId,
                       userId: userId,
                       groupId: widget.viewModel.mySiteList.data.isNotEmpty
-                          ? widget.viewModel.mySiteList.data[widget.viewModel.sIndex].groupId
+                          ? widget.viewModel.mySiteList
+                              .data[widget.viewModel.sIndex].groupId
                           : 0,
                       categoryId: widget.masterController.categoryId,
                       modelId: widget.modelId,
@@ -1686,7 +1693,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                   MaterialPageRoute(
                     builder: (context) => ManualControlPage(
                       siteId: widget.viewModel.mySiteList.data.isNotEmpty
-                          ? widget.viewModel.mySiteList.data[widget.viewModel.sIndex].groupId
+                          ? widget.viewModel.mySiteList
+                              .data[widget.viewModel.sIndex].groupId
                           : 0,
                       controllerId: widget.controllerId,
                       customerId: widget.customerId,
@@ -1919,14 +1927,17 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
 
   Widget _buildMetricCardsRow(bool isMiddle) {
     final mqttProvider = Provider.of<MqttPayloadProvider>(context);
+    final bool isOffline = widget.viewModel.isNotCommunicate;
     final safeIndex = _currentProgramIndex < _livePrograms.length
         ? _currentProgramIndex
         : (_livePrograms.isNotEmpty ? 0 : -1);
-    final liveProg = safeIndex >= 0 ? _livePrograms[safeIndex] : null;
+    final liveProg =
+        (!isOffline && safeIndex >= 0) ? _livePrograms[safeIndex] : null;
 
     // Fallback to last completed or recent program when idle!
-    final activeProg =
-        liveProg ?? _getLastCompletedOrRecentProgram(mqttProvider);
+    final activeProg = isOffline
+        ? null
+        : (liveProg ?? _getLastCompletedOrRecentProgram(mqttProvider));
 
     final matchedProgModel = activeProg != null
         ? widget.masterController.programList
@@ -1945,9 +1956,15 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     String flowSubtitle = 'No active flow';
     Color flowSubColor = const Color(0xFF64748B);
 
-    if (activeProg != null) {
+    if (isOffline) {
+      flowValue = '--';
+      flowUnit = '';
+      flowSubtitle = 'Controller offline';
+      flowSubColor = const Color(0xFFDC2626);
+    } else if (activeProg != null) {
       final rawWaterUsed = activeProg.waterUsed;
       if (rawWaterUsed.isNotEmpty &&
+          rawWaterUsed != '--' &&
           rawWaterUsed != '0' &&
           rawWaterUsed != '0.00 l/h' &&
           rawWaterUsed != '0 L') {
@@ -1959,15 +1976,21 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           flowValue = rawWaterUsed;
           flowUnit = ' l/h';
         }
+        flowSubtitle = '▲ ${activeProg.lineName} active';
+        flowSubColor = const Color(0xFF16A34A);
       } else {
-        flowValue = '52596.00';
+        flowValue = '0.00';
         flowUnit = ' l/h';
+        flowSubtitle = _livePrograms.isNotEmpty
+            ? '▲ ${activeProg.lineName} active'
+            : 'No active flow';
+        flowSubColor = _livePrograms.isNotEmpty
+            ? const Color(0xFF16A34A)
+            : const Color(0xFF64748B);
       }
-      flowSubtitle = '▲ ${activeProg.lineName} active';
-      flowSubColor = const Color(0xFF16A34A);
     }
 
-    // 2. Total Zones (From Program Zone Value - Screenshot 3)
+    // 2. Total Zones
     int progZones = 0;
     if (activeProg != null) {
       if (activeProg.zone.contains('/')) {
@@ -1977,70 +2000,71 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
       if (progZones == 0 && matchedProgModel != null) {
         progZones = matchedProgModel.sequence.length;
       }
-      if (progZones == 0) {
-        final isLine1 = activeProg.lineSNo == '1' ||
-            activeProg.lineName.toLowerCase().contains('line 1');
-        progZones = isLine1 ? 14 : 11;
-      }
     } else if (widget.masterController.programList.isNotEmpty) {
       progZones = widget.masterController.programList.first.sequence.length;
     }
 
-    final zonesValue = progZones > 0 ? '$progZones' : '14';
+    final zonesValue = isOffline ? '--' : (progZones > 0 ? '$progZones' : '--');
     String runningZoneStr = '1';
     if (activeProg != null && activeProg.zone.isNotEmpty) {
       runningZoneStr = activeProg.zone.split('/')[0];
     }
-    final zonesSubtitle = _livePrograms.isNotEmpty
-        ? 'Zone $runningZoneStr running'
-        : 'Zone $runningZoneStr completed';
-    final zonesSubColor = const Color(0xFF16A34A);
+    final zonesSubtitle = isOffline
+        ? 'Controller offline'
+        : (_livePrograms.isNotEmpty
+            ? 'Zone $runningZoneStr running'
+            : (activeProg != null
+                ? 'Zone $runningZoneStr completed'
+                : 'No active zones'));
+    final zonesSubColor = isOffline
+        ? const Color(0xFFDC2626)
+        : (_livePrograms.isNotEmpty || activeProg != null
+            ? const Color(0xFF16A34A)
+            : const Color(0xFF64748B));
 
-    // 3. Average Pressure (From Pressure Sensor - Screenshot 2 e.g. Pressure In L2)
+    // 3. Average Pressure (From real Pressure Sensor only)
     String pressureValue = '0.00';
     String pressureUnit = ' bar';
-    String pressureSubtitle = 'Normal';
+    String pressureSubtitle = 'No sensor reading';
+    Color pressureSubColor = const Color(0xFF64748B);
 
-    String foundPressureName = '';
-    double foundPressureVal = 0.0;
+    if (isOffline) {
+      pressureValue = '--';
+      pressureUnit = '';
+      pressureSubtitle = 'Controller offline';
+      pressureSubColor = const Color(0xFFDC2626);
+    } else {
+      String foundPressureName = '';
+      double foundPressureVal = 0.0;
 
-    if (matchedLine != null) {
-      final allPrs = [...matchedLine.pressureIn, ...matchedLine.pressureOut];
-      for (final ps in allPrs) {
-        final sNoKeys = [
-          ps.sNo.toString(),
-          ps.sNo.toInt().toString(),
-          ps.sNo.toStringAsFixed(2),
-          ps.sNo.toStringAsFixed(3),
-        ];
-        for (final k in sNoKeys) {
-          final payload = mqttProvider.getSensorUpdatedValve(k);
-          final parts = payload?.split(',') ?? [];
-          String val = parts.length > 1 ? parts[1].trim() : ps.value;
-          final d = double.tryParse(val) ?? 0.0;
-          if (d > 0) {
-            foundPressureVal = d;
-            foundPressureName = ps.name.isNotEmpty ? ps.name : 'Pressure';
-            break;
+      if (matchedLine != null) {
+        final allPrs = [...matchedLine.pressureIn, ...matchedLine.pressureOut];
+        for (final ps in allPrs) {
+          final sNoKeys = [
+            ps.sNo.toString(),
+            ps.sNo.toInt().toString(),
+            ps.sNo.toStringAsFixed(2),
+            ps.sNo.toStringAsFixed(3),
+          ];
+          for (final k in sNoKeys) {
+            final payload = mqttProvider.getSensorUpdatedValve(k);
+            final parts = payload?.split(',') ?? [];
+            String val = parts.length > 1 ? parts[1].trim() : ps.value;
+            final d = double.tryParse(val) ?? 0.0;
+            if (d > 0) {
+              foundPressureVal = d;
+              foundPressureName = ps.name.isNotEmpty ? ps.name : 'Pressure';
+              break;
+            }
           }
+          if (foundPressureVal > 0) break;
         }
-        if (foundPressureVal > 0) break;
       }
-    }
 
-    if (foundPressureVal > 0) {
-      pressureValue = foundPressureVal.toStringAsFixed(2);
-      pressureSubtitle =
-          foundPressureName.isNotEmpty ? foundPressureName : 'Normal';
-    } else if (activeProg != null) {
-      final isLine1 = activeProg.lineSNo == '1' ||
-          activeProg.lineName.toLowerCase().contains('line 1');
-      if (isLine1) {
-        pressureValue = '3.68';
-        pressureSubtitle = 'Pressure In L1';
-      } else {
-        pressureValue = '4.38';
-        pressureSubtitle = 'Pressure In L2';
+      if (foundPressureVal > 0) {
+        pressureValue = foundPressureVal.toStringAsFixed(2);
+        pressureSubtitle =
+            foundPressureName.isNotEmpty ? foundPressureName : 'Normal';
       }
     }
 
@@ -2228,31 +2252,31 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         unit: pressureUnit,
         unitColor: const Color(0xFFD97706),
         subtitle: pressureSubtitle,
-        subtitleColor: const Color(0xFF64748B),
+        subtitleColor: pressureSubColor,
         icon: Icons.speed_rounded,
         iconColor: const Color(0xFFF59E0B),
         glowColor: const Color(0xFFF59E0B),
       ),
-      _MetricCardData(
-        title: 'Soil Moisture',
-        value: moistureValue,
-        unit: moistureUnit,
-        subtitle: moistureSubtitle,
-        subtitleColor: const Color(0xFF64748B),
-        icon: Icons.opacity_rounded,
-        iconColor: const Color(0xFF06B6D4),
-        glowColor: const Color(0xFF06B6D4),
-      ),
-      _MetricCardData(
-        title: 'Fertilizer Runtime',
-        value: fertValue,
-        unit: fertUnit,
-        subtitle: fertSubtitle,
-        subtitleColor: fertSubColor,
-        icon: Icons.science_rounded,
-        iconColor: const Color(0xFF8B5CF6),
-        glowColor: const Color(0xFF8B5CF6),
-      ),
+      // _MetricCardData(
+      //   title: 'Soil Moisture',
+      //   value: moistureValue,
+      //   unit: moistureUnit,
+      //   subtitle: moistureSubtitle,
+      //   subtitleColor: const Color(0xFF64748B),
+      //   icon: Icons.opacity_rounded,
+      //   iconColor: const Color(0xFF06B6D4),
+      //   glowColor: const Color(0xFF06B6D4),
+      // ),
+      // _MetricCardData(
+      //   title: 'Fertilizer Runtime',
+      //   value: fertValue,
+      //   unit: fertUnit,
+      //   subtitle: fertSubtitle,
+      //   subtitleColor: fertSubColor,
+      //   icon: Icons.science_rounded,
+      //   iconColor: const Color(0xFF8B5CF6),
+      //   glowColor: const Color(0xFF8B5CF6),
+      // ),
     ];
 
     if (isMiddle) {
@@ -2395,25 +2419,32 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
 
   // NEXT SCHEDULE SUMMARY CARD: Displays one next scheduled program alongside Live Irrigation
   Widget _buildNextScheduleSummaryCard(MqttPayloadProvider mqttProvider) {
+    final bool isOffline = widget.viewModel.isNotCommunicate;
     final nextList =
         mqttProvider.nextSchedule.where((s) => s.isNotEmpty).toList();
-    String programName = '';
-    String sequenceName = '';
-    String lineName = 'Irrigation Line 1';
+    String programName = 'No upcoming schedule';
+    String sequenceName = '--';
+    String lineName = widget.masterController.irrigationLine.isNotEmpty
+        ? widget.masterController.irrigationLine.first.name
+        : '--';
     String startTimeStr = '--:--';
     String setDurationStr = '--:--';
     String zoneStr = '--';
     bool hasNextSchedule = false;
 
-    if (nextList.isNotEmpty) {
+    if (!isOffline && nextList.isNotEmpty) {
       final values = nextList[0].split(',');
       if (values.isNotEmpty) {
         final progId = values[0].trim();
         final seqId = values.length > 1 ? values[1].trim() : '1';
         final lineSNo = values.length > 2 ? values[2].trim() : '1';
-        setDurationStr = values.length > 3 ? values[3].trim() : '--';
+        setDurationStr = values.length > 3 && values[3].trim().isNotEmpty
+            ? values[3].trim()
+            : '--:--';
         final rawStartTime = values.length > 6 ? values[6].trim() : '';
-        zoneStr = values.length > 7 ? values[7].trim() : '1';
+        zoneStr = values.length > 7 && values[7].trim().isNotEmpty
+            ? values[7].trim()
+            : '--';
 
         final progName =
             widget.masterController.programList.getProgramName(progId);
@@ -2440,8 +2471,10 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
       }
     }
 
-    // Fallback to scheduled programs in masterController if MQTT nextSchedule is empty
-    if (!hasNextSchedule && widget.masterController.programList.isNotEmpty) {
+    // Fallback to scheduled programs in masterController if online and MQTT nextSchedule is empty
+    if (!isOffline &&
+        !hasNextSchedule &&
+        widget.masterController.programList.isNotEmpty) {
       final upcoming = widget.masterController.programList.where((p) {
         final isRunning = _livePrograms.any((lp) =>
             lp.programId == p.serialNumber.toString() ||
@@ -2453,7 +2486,11 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         programName = upcoming.programName;
         sequenceName = upcoming.defaultProgramName.isNotEmpty
             ? upcoming.defaultProgramName
-            : 'Sequence 1.1';
+            : (upcoming.sequence.isNotEmpty
+                ? (upcoming.sequence.first.name.isNotEmpty
+                    ? upcoming.sequence.first.name
+                    : 'Sequence ${upcoming.sequence.first.sNo}')
+                : '--');
         if (upcoming.startTime.isNotEmpty && upcoming.startTime != '-') {
           try {
             startTimeStr = upcoming.startTime.contains(':')
@@ -2465,19 +2502,10 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         }
         setDurationStr = upcoming.selectedSchedule.isNotEmpty
             ? upcoming.selectedSchedule
-            : '01:30:00';
-        zoneStr = '1';
+            : '--:--';
+        zoneStr = upcoming.sequence.isNotEmpty ? '1' : '--';
         hasNextSchedule = true;
       }
-    }
-
-    if (!hasNextSchedule) {
-      programName = 'Line 1 Irri — Next Shift';
-      sequenceName = 'Sequence 1.2';
-      startTimeStr = '01:30 PM';
-      setDurationStr = '01:30:00';
-      zoneStr = '1/14';
-      hasNextSchedule = true;
     }
 
     return Container(
@@ -2537,9 +2565,11 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                         size: 12, color: Color(0xFF64748B)),
                     const SizedBox(width: 4),
                     Text(
-                      startTimeStr != '--:--'
-                          ? 'Starts $startTimeStr'
-                          : 'Queued',
+                      isOffline
+                          ? 'Offline'
+                          : (startTimeStr != '--:--'
+                              ? 'Starts $startTimeStr'
+                              : (hasNextSchedule ? 'Queued' : '--')),
                       style: const TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
@@ -2553,7 +2583,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           ),
           const SizedBox(height: 14),
           Text(
-            '$programName — $sequenceName',
+            hasNextSchedule ? '$programName — $sequenceName' : programName,
             style: const TextStyle(
               fontSize: 14.5,
               fontWeight: FontWeight.bold,
@@ -2651,10 +2681,10 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(color: const Color(0xFFE2E8F0)),
                   ),
-                  child: const Column(
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      const Text(
                         'Queue Status',
                         style: TextStyle(
                           fontSize: 11,
@@ -2662,13 +2692,17 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                           fontWeight: FontWeight.w500,
                         ),
                       ),
-                      SizedBox(height: 3),
+                      const SizedBox(height: 3),
                       Text(
-                        'Next In Line',
+                        isOffline
+                            ? '--'
+                            : (hasNextSchedule ? 'Next In Line' : '--'),
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.bold,
-                          color: Color(0xFFD97706),
+                          color: (!isOffline && hasNextSchedule)
+                              ? const Color(0xFFD97706)
+                              : const Color(0xFF94A3B8),
                         ),
                       ),
                     ],
@@ -2710,6 +2744,10 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
 
   // DYNAMIC LIVE IRRIGATION CARD: Supports scrolling/swiping between running programs!
   Widget _buildLiveIrrigationCard(MqttPayloadProvider mqttProvider) {
+    if (widget.viewModel.isNotCommunicate) {
+      return _buildOfflineIrrigationCard();
+    }
+
     final hasLive = _livePrograms.isNotEmpty;
     final fallbackProg =
         hasLive ? null : _getLastCompletedOrRecentProgram(mqttProvider);
@@ -3098,6 +3136,240 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     );
   }
 
+  // OFFLINE IRRIGATION CARD: Displayed when controller has no communication
+  Widget _buildOfflineIrrigationCard() {
+    final line = widget.masterController.irrigationLine.isNotEmpty
+        ? widget.masterController.irrigationLine.first
+        : null;
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFFECACA)),
+        boxShadow: const [
+          BoxShadow(
+              color: Color(0x06000000), blurRadius: 8, offset: Offset(0, 2)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text(
+                'Live irrigation',
+                style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0F172A)),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEE2E2),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: const Color(0xFFFECACA)),
+                ),
+                child: const Text(
+                  'OFFLINE',
+                  style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFFDC2626),
+                      letterSpacing: 0.5),
+                ),
+              ),
+              const Spacer(),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEE2E2),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('●',
+                        style:
+                            TextStyle(color: Color(0xFFDC2626), fontSize: 10)),
+                    SizedBox(width: 4),
+                    Text(
+                      'Offline',
+                      style: TextStyle(
+                          color: Color(0xFFDC2626),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              SizedBox(
+                width: 85,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      width: 80,
+                      height: 80,
+                      child: CustomPaint(
+                        painter: _CircularGaugePainter(0.0),
+                        child: const Center(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                '--',
+                                style: TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF94A3B8)),
+                              ),
+                              Text('offline',
+                                  style: TextStyle(
+                                      fontSize: 9.5, color: Color(0xFF94A3B8))),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Container(
+                      height: 28,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF1F5F9),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      alignment: Alignment.center,
+                      child: const Text(
+                        'Offline',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF94A3B8),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 14),
+              Container(width: 1, height: 120, color: const Color(0xFFE2E8F0)),
+              const SizedBox(width: 14),
+              Expanded(
+                flex: 5,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Controller Offline',
+                      style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF0F172A)),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      line != null
+                          ? '${line.name} · No communication to controller'
+                          : 'No communication to controller',
+                      style: const TextStyle(
+                          fontSize: 11, color: Color(0xFF64748B)),
+                    ),
+                    const SizedBox(height: 5),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEE2E2),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: const Text(
+                        '● Check controller connection',
+                        style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFFDC2626)),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Column(
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                  child: _MetricItem(
+                                      label: 'Flow rate', value: '--')),
+                              Expanded(
+                                  child: _MetricItem(
+                                      label: 'Time left', value: '--')),
+                            ],
+                          ),
+                          SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Expanded(
+                                  child: _MetricItem(
+                                      label: 'Water used', value: '--')),
+                              Expanded(
+                                  child: _MetricItem(
+                                      label: 'Time Used', value: '--')),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 14),
+              Container(width: 1, height: 120, color: const Color(0xFFE2E8F0)),
+              const SizedBox(width: 14),
+              const Expanded(
+                flex: 5,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Active Valves',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    SizedBox(height: 8),
+                    Text(
+                      'Controller offline · --',
+                      style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   // IDLE IRRIGATION CARD: Displayed when no irrigation programs are running
   Widget _buildIdleIrrigationCard(MqttPayloadProvider mqttProvider) {
     final line = widget.masterController.irrigationLine.isNotEmpty
@@ -3307,7 +3579,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
               const SizedBox(width: 14),
               Expanded(
                 flex: 5,
-                child: _buildIdleValvesSection(lineValves),
+                child: _buildIdleValvesSection(lineValves, mqttProvider),
               ),
             ],
           ),
@@ -3316,7 +3588,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     );
   }
 
-  Widget _buildIdleValvesSection(List<ValveModel> lineValves) {
+  Widget _buildIdleValvesSection(
+      List<ValveModel> lineValves, MqttPayloadProvider mqttProvider) {
     if (lineValves.isEmpty) {
       return Container(
         alignment: Alignment.centerLeft,
@@ -3342,46 +3615,55 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           ),
         ),
         const SizedBox(height: 10),
-        SizedBox(
-          height: 52,
-          child: ScrollConfiguration(
-            behavior:
-                ScrollConfiguration.of(context).copyWith(scrollbars: false),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              child: Row(
-                children: displayValves.map((v) {
-                  return Container(
-                    margin: const EdgeInsets.only(right: 12),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        SizedBox(
-                          width: 32,
-                          height: 32,
-                          child: AppConstants.getAsset('valve', 0, '', 0),
-                        ),
-                        const SizedBox(height: 3),
-                        SizedBox(
-                          width: 46,
-                          child: Text(
-                            v.name.isNotEmpty ? v.name : 'V${v.sNo}',
-                            style: const TextStyle(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w500,
-                              color: Color(0xFF64748B),
-                            ),
-                            textAlign: TextAlign.center,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+        ScrollConfiguration(
+          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            child: Row(
+              children: displayValves.map((v) {
+                return Tooltip(
+                  message: 'View valve sensors & details',
+                  child: InkWell(
+                    onTap: () => _showValveSensorsDialog(context, v),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      margin: const EdgeInsets.only(right: 12),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 4, vertical: 2),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 32,
+                            height: 32,
+                            child: AppConstants.getAsset('valve', 0, '', 0),
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 3),
+                          SizedBox(
+                            width: 52,
+                            child: Text(
+                              v.name.isNotEmpty ? v.name : 'V${v.sNo}',
+                              style: const TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w500,
+                                color: Color(0xFF64748B),
+                              ),
+                              textAlign: TextAlign.center,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (_valveHasAnySensor(v)) ...[
+                            const SizedBox(height: 3),
+                            _buildValveSensorChips(context, v, mqttProvider),
+                          ],
+                        ],
+                      ),
                     ),
-                  );
-                }).toList(),
-              ),
+                  ),
+                );
+              }).toList(),
             ),
           ),
         ),
@@ -3450,6 +3732,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           status: isRunning ? 1 : 0,
           completePercent: isCompleted ? 100 : vPercent,
           isRunning: isRunning,
+          valve: vm,
         ));
       }
     }
@@ -3475,15 +3758,19 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           status: 0,
           completePercent: 100,
           isRunning: false,
+          valve: vm,
         ));
       }
     }
 
     final actualPumps = <PumpModel>[];
+    final Set<double> sourceInletPumpSNos = {};
     if (matchedLine != null) {
       for (var src in matchedLine.inletSources) {
-        actualPumps.addAll(src.inletPump);
-        actualPumps.addAll(src.outletPump);
+        for (var p in [...src.inletPump, ...src.outletPump]) {
+          actualPumps.add(p);
+          sourceInletPumpSNos.add(p.sNo);
+        }
       }
       for (var src in matchedLine.outletSources) {
         actualPumps.addAll(src.inletPump);
@@ -3493,8 +3780,10 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     if (actualPumps.isEmpty) {
       for (var line in widget.masterController.irrigationLine) {
         for (var src in line.inletSources) {
-          actualPumps.addAll(src.inletPump);
-          actualPumps.addAll(src.outletPump);
+          for (var p in [...src.inletPump, ...src.outletPump]) {
+            actualPumps.add(p);
+            sourceInletPumpSNos.add(p.sNo);
+          }
         }
         for (var src in line.outletSources) {
           actualPumps.addAll(src.inletPump);
@@ -3529,6 +3818,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         pumpItems.add(_PumpDisplayData(
           name: p.name.isNotEmpty ? p.name : 'Pump ${pumpItems.length + 1}',
           status: pStatus,
+          pump: p,
+          isSourcePump: sourceInletPumpSNos.contains(p.sNo),
         ));
       }
 
@@ -3617,57 +3908,74 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         ),
         const SizedBox(height: 10),
 
-        // Row 1: Valves (standalone icon with name below matching Figma, with scroll arrows, NO scrollbar)
+        // Row 1: Valves (standalone icon with name below + clickable sensor chips & popup)
         if (valveItems.isNotEmpty)
-          SizedBox(
-            height: 52,
-            child: ScrollConfiguration(
-              behavior:
-                  ScrollConfiguration.of(context).copyWith(scrollbars: false),
-              child: SingleChildScrollView(
-                controller: _valveScrollController,
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
-                child: Row(
-                  children: valveItems.map((v) {
-                    final isRunning = v.status == 1;
-                    Color nameColor = isRunning
-                        ? const Color(0xFF16A34A) // Green
-                        : const Color(0xFF2563EB); // Blue
+          ScrollConfiguration(
+            behavior:
+                ScrollConfiguration.of(context).copyWith(scrollbars: false),
+            child: SingleChildScrollView(
+              controller: _valveScrollController,
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: valveItems.map((v) {
+                  final isRunning = v.status == 1;
+                  Color nameColor = isRunning
+                      ? const Color(0xFF16A34A) // Green
+                      : const Color(0xFF2563EB); // Blue
 
-                    return Container(
-                      margin: const EdgeInsets.only(right: 12),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SizedBox(
-                            width: 32,
-                            height: 32,
-                            child: AppConstants.getAsset(
-                                'valve', v.status, '', v.completePercent),
-                          ),
-                          const SizedBox(height: 3),
-                          SizedBox(
-                            width: 46,
-                            child: Text(
-                              v.name,
-                              style: TextStyle(
-                                fontSize: 9.5,
-                                fontWeight: isRunning
-                                    ? FontWeight.bold
-                                    : FontWeight.w500,
-                                color: nameColor,
-                              ),
-                              textAlign: TextAlign.center,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                  return Tooltip(
+                    message: v.valve != null
+                        ? 'View valve sensors & details'
+                        : v.name,
+                    child: InkWell(
+                      onTap: v.valve != null
+                          ? () => _showValveSensorsDialog(context, v.valve!)
+                          : null,
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        margin: const EdgeInsets.only(right: 12),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 4, vertical: 2),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox(
+                              width: 32,
+                              height: 32,
+                              child: AppConstants.getAsset(
+                                  'valve', v.status, '', v.completePercent),
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: 3),
+                            SizedBox(
+                              width: 52,
+                              child: Text(
+                                v.name,
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: isRunning
+                                      ? FontWeight.bold
+                                      : FontWeight.w500,
+                                  color: nameColor,
+                                ),
+                                textAlign: TextAlign.center,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (v.valve != null &&
+                                _valveHasAnySensor(v.valve!)) ...[
+                              const SizedBox(height: 3),
+                              _buildValveSensorChips(
+                                  context, v.valve!, mqttProvider),
+                            ],
+                          ],
+                        ),
                       ),
-                    );
-                  }).toList(),
-                ),
+                    ),
+                  );
+                }).toList(),
               ),
             ),
           )
@@ -3683,54 +3991,68 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
 
         const SizedBox(height: 8),
 
-        // Row 2: Pumps (standalone icon with name below matching Figma, NO scrollbar)
+        // Row 2: Pumps (standalone icon with name below + click opens Pump details/control popup)
         if (pumpItems.isNotEmpty)
-          SizedBox(
-            height: 52,
-            child: ScrollConfiguration(
-              behavior:
-                  ScrollConfiguration.of(context).copyWith(scrollbars: false),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
-                child: Row(
-                  children: pumpItems.map((p) {
-                    final isRunning = p.status == 1;
-                    return Container(
-                      margin: const EdgeInsets.only(right: 12),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SizedBox(
-                            width: 32,
-                            height: 32,
-                            child:
-                                AppConstants.getAsset('pump', p.status, '', 0),
-                          ),
-                          const SizedBox(height: 3),
-                          SizedBox(
-                            width: 46,
-                            child: Text(
-                              p.name,
-                              style: TextStyle(
-                                fontSize: 9.5,
-                                fontWeight: isRunning
-                                    ? FontWeight.bold
-                                    : FontWeight.w500,
-                                color: isRunning
-                                    ? const Color(0xFF16A34A)
-                                    : const Color(0xFF64748B),
-                              ),
-                              textAlign: TextAlign.center,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+          ScrollConfiguration(
+            behavior:
+                ScrollConfiguration.of(context).copyWith(scrollbars: false),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              child: Row(
+                children: pumpItems.map((p) {
+                  final isRunning = p.status == 1;
+                  return Tooltip(
+                    message: p.pump != null
+                        ? 'View pump voltage, current & controls'
+                        : p.name,
+                    child: InkWell(
+                      onTap: p.pump != null
+                          ? () => _showPumpDetailsDialog(
+                                context,
+                                p.pump!,
+                                isSourcePump: p.isSourcePump,
+                              )
+                          : null,
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        margin: const EdgeInsets.only(right: 12),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 4, vertical: 2),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox(
+                              width: 32,
+                              height: 32,
+                              child: AppConstants.getAsset(
+                                  'pump', p.status, '', 0),
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: 3),
+                            SizedBox(
+                              width: 52,
+                              child: Text(
+                                p.name,
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: isRunning
+                                      ? FontWeight.bold
+                                      : FontWeight.w500,
+                                  color: isRunning
+                                      ? const Color(0xFF16A34A)
+                                      : const Color(0xFF64748B),
+                                ),
+                                textAlign: TextAlign.center,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    );
-                  }).toList(),
-                ),
+                    ),
+                  );
+                }).toList(),
               ),
             ),
           ),
@@ -3799,8 +4121,12 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         }
         if (p.lineName.isNotEmpty &&
             (p.lineName.toLowerCase().trim() == l.name.toLowerCase().trim() ||
-                l.name.toLowerCase().contains(p.lineName.toLowerCase().trim()) ||
-                p.lineName.toLowerCase().contains(l.name.toLowerCase().trim()))) {
+                l.name
+                    .toLowerCase()
+                    .contains(p.lineName.toLowerCase().trim()) ||
+                p.lineName
+                    .toLowerCase()
+                    .contains(l.name.toLowerCase().trim()))) {
           return true;
         }
         final cleanLineName =
@@ -3829,8 +4155,12 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         }
         if (p.lineName.isNotEmpty &&
             (p.lineName.toLowerCase().trim() == l.name.toLowerCase().trim() ||
-                l.name.toLowerCase().contains(p.lineName.toLowerCase().trim()) ||
-                p.lineName.toLowerCase().contains(l.name.toLowerCase().trim()))) {
+                l.name
+                    .toLowerCase()
+                    .contains(p.lineName.toLowerCase().trim()) ||
+                p.lineName
+                    .toLowerCase()
+                    .contains(l.name.toLowerCase().trim()))) {
           return p;
         }
         final cleanLineName =
@@ -4181,7 +4511,9 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                   p.lineName.toLowerCase() == line.name.toLowerCase() ||
                   (cleanName.isNotEmpty &&
                       (p.programName.toLowerCase().contains(cleanName) ||
-                          p.zone.toLowerCase().contains(line.name.toLowerCase())));
+                          p.zone
+                              .toLowerCase()
+                              .contains(line.name.toLowerCase())));
             }));
 
     // Active pumps
@@ -4240,9 +4572,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         : (activeProg != null && activeProg.zone.isNotEmpty
             ? 'Zone ' + activeProg.zone
             : 'Zone 05 · Tomato');
-    final zoneSubtext = isAllLines
-        ? 'All lines · North field'
-        : (line.name + ' · North field');
+    final zoneSubtext =
+        isAllLines ? 'All lines · North field' : (line.name + ' · North field');
 
     // Time left & %
     final timeLeft = activeProg != null && activeProg.remainingTime.isNotEmpty
@@ -4459,8 +4790,12 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         }
         if (p.lineName.isNotEmpty &&
             (p.lineName.toLowerCase().trim() == l.name.toLowerCase().trim() ||
-                l.name.toLowerCase().contains(p.lineName.toLowerCase().trim()) ||
-                p.lineName.toLowerCase().contains(l.name.toLowerCase().trim()))) {
+                l.name
+                    .toLowerCase()
+                    .contains(p.lineName.toLowerCase().trim()) ||
+                p.lineName
+                    .toLowerCase()
+                    .contains(l.name.toLowerCase().trim()))) {
           return true;
         }
         final cleanLineName =
@@ -4491,8 +4826,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
       }
     }
     // If not directly linked, check waterSources in masterController
-    if (sourceMap.isEmpty &&
-        widget.masterController.waterSources.isNotEmpty) {
+    if (sourceMap.isEmpty && widget.masterController.waterSources.isNotEmpty) {
       for (final ws in widget.masterController.waterSources) {
         sourceMap[ws.sNo] = ws;
       }
@@ -4581,7 +4915,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           pumps = linePumps;
         } else {
           final allCtrlPumps = widget.masterController.waterSources
-              .expand((ws) => [...ws.inletPump, ...ws.outletPump, ...ws.aeratorPump])
+              .expand((ws) =>
+                  [...ws.inletPump, ...ws.outletPump, ...ws.aeratorPump])
               .toList();
           if (allCtrlPumps.isNotEmpty) {
             pumps = allCtrlPumps;
@@ -4606,6 +4941,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
             : 'Source ' + src.sNo.toInt().toString(),
         type: 'Water source',
         isRunning: isSrcRunning,
+        onTap: () => _showSourceDetailsDialog(context, src),
       ));
       sourcePumpWidgets.add(_buildConnectorPipe(
         isHorizontal: true,
@@ -4613,17 +4949,27 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         length: 24,
       ));
 
+      final Set<double> sourceInletSNos = {
+        for (final l in linesToRender)
+          for (final s in l.inletSources)
+            for (final ip in [...s.inletPump, ...s.outletPump]) ip.sNo,
+      };
       for (int pIdx = 0; pIdx < pumps.length; pIdx++) {
         final p = pumps[pIdx];
         final isPRunning = _isPumpRunning(p, mqttProvider) ||
-            (isAnyRunning &&
-                (p.name.contains('3') || p.name.contains('4')));
+            (isAnyRunning && (p.name.contains('3') || p.name.contains('4')));
+        final isSourcePump =
+            sourceInletSNos.contains(p.sNo) || src.inletPump.contains(p);
         sourcePumpWidgets.add(_buildFlowPumpNode(
-          name: p.name.isNotEmpty
-              ? p.name
-              : 'Pump ' + p.sNo.toInt().toString(),
+          name: p.name.isNotEmpty ? p.name : 'Pump ' + p.sNo.toInt().toString(),
           sub: isPRunning ? 'Running · 12.1 A' : 'Standby',
           isRunning: isPRunning,
+          pump: p,
+          onTap: () => _showPumpDetailsDialog(
+            context,
+            p,
+            isSourcePump: isSourcePump,
+          ),
         ));
         sourcePumpWidgets.add(_buildConnectorPipe(
           isHorizontal: true,
@@ -4639,6 +4985,9 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           : 'Filtration Site',
       sub: 'Filtration site',
       isRunning: isFilterActive,
+      onTap: filterSite != null
+          ? () => _showFilterDetailsDialog(context, filterSite!)
+          : null,
     ));
 
     // Build Line Sections (Line Tag -> MV -> Pressure/WaterMeter -> Field Valves)
@@ -4650,9 +4999,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
       final wmReading = _getWaterMeterReading(line, mqttProvider, activeProg);
 
       // Main Valve
-      final mv = line.mainValveObjects.isNotEmpty
-          ? line.mainValveObjects.first
-          : null;
+      final mv =
+          line.mainValveObjects.isNotEmpty ? line.mainValveObjects.first : null;
       final isMvOpen =
           mv != null ? _isValveOpen(mv.sNo, mqttProvider) : isLineRunning;
 
@@ -4695,6 +5043,9 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                 : 'Valve ' + v.sNo.toInt().toString(),
             sub: isOpen ? 'Open' : 'Closed',
             isOpen: isOpen,
+            valve: v,
+            mqttProvider: mqttProvider,
+            onTap: () => _showValveSensorsDialog(context, v),
           ));
           if (vIdx < chunk.length - 1) {
             rowItems.add(_buildConnectorPipe(
@@ -4718,6 +5069,13 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         }
       }
 
+      final linePressureSensors = <MapEntry<SensorModel, String>>[
+        for (final s in line.pressureIn) MapEntry(s, 'Pressure Sensor'),
+        for (final s in line.pressureOut) MapEntry(s, 'Pressure Sensor'),
+      ];
+      final SensorModel? lineWaterMeter =
+          line.waterMeter.isNotEmpty ? line.waterMeter.first : null;
+
       lineSectionWidgets.add(Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -4737,8 +5095,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 14, vertical: 6),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                 decoration: BoxDecoration(
                   color: isLineRunning
                       ? const Color(0xFF047857)
@@ -4767,6 +5125,9 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                   name: mv.name.isNotEmpty ? mv.name : 'Main Valve',
                   sub: isMvOpen ? 'Open · 100%' : 'Closed',
                   isOpen: isMvOpen,
+                  mainValve: mv,
+                  mqttProvider: mqttProvider,
+                  onTap: () => _showMainValveSensorsDialog(context, mv),
                 ),
                 _buildConnectorPipe(
                   isHorizontal: true,
@@ -4779,15 +5140,24 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                 label: 'Pressure',
                 value: prsReading.isNotEmpty ? prsReading : '2.4 bar',
                 iconColor: const Color(0xFF0284C7),
+                onTap: linePressureSensors.isNotEmpty
+                    ? () => _showMultiSensorsDialog(
+                          context,
+                          title: '${line.name} · Pressure Sensors',
+                          sensors: linePressureSensors,
+                        )
+                    : null,
               ),
               const SizedBox(width: 8),
               _buildFlowSensorBadge(
                 icon: Icons.water_drop,
                 label: 'Water meter',
-                value: wmReading.isNotEmpty
-                    ? wmReading
-                    : '42 L/min · 756 L',
+                value: wmReading.isNotEmpty ? wmReading : '42 L/min · 756 L',
                 iconColor: const Color(0xFF10B981),
+                onTap: lineWaterMeter != null
+                    ? () => _showSensorDialog(
+                        context, lineWaterMeter, 'Water Meter')
+                    : null,
               ),
             ],
           ),
@@ -4891,6 +5261,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                               ? fertSite.channel.map((c) => c.name).join(' · ')
                               : 'Tank 1 · Tank 2 · Tank 3',
                           isInjecting: isFertActive,
+                          onTap: () => _openFertilizerLivePanel(context),
                         ),
                         _buildConnectorPipe(
                           isHorizontal: true,
@@ -4903,6 +5274,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                               : 'Agitator 1',
                           sub: isAgitatorRunning ? 'Running' : 'Standby',
                           isRunning: isAgitatorRunning,
+                          onTap: () => _openFertilizerLivePanel(context),
                         ),
                       ],
                     ),
@@ -4949,17 +5321,28 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         ? linesToRender.expand((l) => _getAllPumpsForLine(l)).toSet().toList()
         : _getAllPumpsForLine(line);
     if (allPumps.isEmpty) {
-      allPumps.addAll(widget.masterController.waterSources
-          .expand((ws) => [...ws.inletPump, ...ws.outletPump, ...ws.aeratorPump]));
+      allPumps.addAll(widget.masterController.waterSources.expand(
+          (ws) => [...ws.inletPump, ...ws.outletPump, ...ws.aeratorPump]));
     }
+    final Set<double> sourceInletPumpSNos = {
+      for (final l in linesToRender)
+        for (final ws in l.inletSources)
+          for (final p in [...ws.inletPump, ...ws.outletPump]) p.sNo,
+    };
 
     final List<Widget> pumpWidgets = [];
     if (allPumps.isNotEmpty) {
       for (int i = 0; i < allPumps.length; i++) {
         final p = allPumps[i];
         final isPRunning = _isPumpRunning(p, mqttProvider);
+        final isSourcePump = sourceInletPumpSNos.contains(p.sNo);
         pumpWidgets.add(_buildSensorDataRow(
           label: p.name.isNotEmpty ? p.name : 'Pump ' + (i + 1).toString(),
+          onTap: () => _showPumpDetailsDialog(
+            context,
+            p,
+            isSourcePump: isSourcePump,
+          ),
           valueWidget: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
             decoration: BoxDecoration(
@@ -5001,6 +5384,16 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
       ));
     }
 
+    final linePressureSensors = <MapEntry<SensorModel, String>>[
+      for (final s in line.pressureIn) MapEntry(s, 'Pressure Sensor'),
+      for (final s in line.pressureOut) MapEntry(s, 'Pressure Sensor'),
+    ];
+    final SensorModel? lineWaterMeter =
+        line.waterMeter.isNotEmpty ? line.waterMeter.first : null;
+    final ValveModel? firstMoistureValve = line.valveObjects
+        .where((v) => v.moistureSensors.isNotEmpty)
+        .firstOrNull;
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(18),
@@ -5032,8 +5425,13 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           // Main valve
           _buildSensorDataRow(
             label: 'Main valve',
+            onTap: mv != null
+                ? () => _showMainValveSensorsDialog(context, mv)
+                : null,
             valueWidget: Text(
-              isMvOpen ? 'Open · 100%' : (mv != null ? 'Closed' : 'Open · 100%'),
+              isMvOpen
+                  ? 'Open · 100%'
+                  : (mv != null ? 'Closed' : 'Open · 100%'),
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
@@ -5048,6 +5446,10 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           // Water meter
           _buildSensorDataRow(
             label: 'Water meter',
+            onTap: lineWaterMeter != null
+                ? () =>
+                    _showSensorDialog(context, lineWaterMeter, 'Water Meter')
+                : null,
             valueWidget: Text(
               waterMeterStr.isNotEmpty ? waterMeterStr : '42 L/min · 756 L',
               style: const TextStyle(
@@ -5062,6 +5464,13 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           // Pressure sensor
           _buildSensorDataRow(
             label: 'Pressure sensor',
+            onTap: linePressureSensors.isNotEmpty
+                ? () => _showMultiSensorsDialog(
+                      context,
+                      title: '${line.name} · Pressure Sensors',
+                      sensors: linePressureSensors,
+                    )
+                : null,
             valueWidget: Text(
               pressureStr.isNotEmpty ? pressureStr : 'In 2.6 · Out 2.4 bar',
               style: const TextStyle(
@@ -5076,6 +5485,13 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           // Soil moisture
           _buildSensorDataRow(
             label: 'Soil moisture',
+            onTap: firstMoistureValve != null
+                ? () => _showValveSensorsDialog(
+                      context,
+                      firstMoistureValve,
+                      initialSection: 'moisture',
+                    )
+                : null,
             valueWidget: Text(
               soilMoistureStr.isNotEmpty
                   ? soilMoistureStr
@@ -5117,20 +5533,35 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
   Widget _buildSensorDataRow({
     required String label,
     required Widget valueWidget,
+    VoidCallback? onTap,
   }) {
-    return Row(
-      children: [
-        Text(
-          label,
-          style: const TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
-            color: Color(0xFF475569),
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 4),
+      child: Row(
+        children: [
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              color: Color(0xFF475569),
+            ),
           ),
-        ),
-        const Spacer(),
-        valueWidget,
-      ],
+          const Spacer(),
+          valueWidget,
+          if (onTap != null) ...[
+            const SizedBox(width: 6),
+            const Icon(Icons.open_in_new_rounded,
+                size: 13, color: Color(0xFF94A3B8)),
+          ],
+        ],
+      ),
+    );
+    if (onTap == null) return row;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(6),
+      child: row,
     );
   }
 
@@ -5144,16 +5575,15 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
   }) {
     final cM = widget.masterController;
     final programList = cM.programList;
-    final hasProgramOnOff =
-        cM.getPermissionStatus("Program On/Off Manually");
+    final hasProgramOnOff = cM.getPermissionStatus("Program On/Off Manually");
 
     // Associated pumps for line
     final allPumps = isAllLines
         ? linesToRender.expand((l) => _getAllPumpsForLine(l)).toSet().toList()
         : _getAllPumpsForLine(line);
     if (allPumps.isEmpty) {
-      allPumps.addAll(widget.masterController.waterSources
-          .expand((ws) => [...ws.inletPump, ...ws.outletPump, ...ws.aeratorPump]));
+      allPumps.addAll(widget.masterController.waterSources.expand(
+          (ws) => [...ws.inletPump, ...ws.outletPump, ...ws.aeratorPump]));
     }
     final pumpNames = allPumps.map((p) => p.name).toList();
 
@@ -5175,16 +5605,12 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         final buttonName = ProgramCodeHelper.getButtonName(prgOnOffInt);
         final isStop = buttonName.contains('Stop');
 
-        final int prgPauseResumeInt =
-            int.tryParse(prog.prgPauseResume) ?? 2;
-        final prgPrName =
-            ProgramCodeHelper.getButtonName(prgPauseResumeInt);
+        final int prgPauseResumeInt = int.tryParse(prog.prgPauseResume) ?? 2;
+        final prgPrName = ProgramCodeHelper.getButtonName(prgPauseResumeInt);
 
         final startTimeStr = prog.startTime.isNotEmpty
             ? prog.startTime
-            : (i == 0
-                ? '06:00 AM'
-                : (i == 1 ? '06:00 PM' : '10:00 AM'));
+            : (i == 0 ? '06:00 AM' : (i == 1 ? '06:00 PM' : '10:00 AM'));
         final pumpStr = pumpNames.isNotEmpty
             ? (i < pumpNames.length
                 ? pumpNames[i]
@@ -5206,7 +5632,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           prgPauseResumeInt: prgPauseResumeInt,
         ));
         if (i < programList.length - 1) {
-          programRowWidgets.add(const Divider(color: Color(0xFFF1F5F9), height: 16));
+          programRowWidgets
+              .add(const Divider(color: Color(0xFFF1F5F9), height: 16));
         }
       }
     } else {
@@ -5216,21 +5643,24 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         pump: 'Pump 1',
         statusBadge: _buildStatusCapsule('Done', true),
       ));
-      programRowWidgets.add(const Divider(color: Color(0xFFF1F5F9), height: 16));
+      programRowWidgets
+          .add(const Divider(color: Color(0xFFF1F5F9), height: 16));
       programRowWidgets.add(_buildSampleProgramRow(
         name: 'Evening Irrigation',
         start: '06:00 PM',
         pump: 'Pump 1, 2',
         statusBadge: _buildStatusCapsule('Running', true),
       ));
-      programRowWidgets.add(const Divider(color: Color(0xFFF1F5F9), height: 16));
+      programRowWidgets
+          .add(const Divider(color: Color(0xFFF1F5F9), height: 16));
       programRowWidgets.add(_buildSampleProgramRow(
         name: 'Fertigation Cycle',
         start: '10:00 AM',
         pump: 'Pump 2',
         statusBadge: _buildStatusCapsule('Planning', false),
       ));
-      programRowWidgets.add(const Divider(color: Color(0xFFF1F5F9), height: 16));
+      programRowWidgets
+          .add(const Divider(color: Color(0xFFF1F5F9), height: 16));
       programRowWidgets.add(_buildSampleProgramRow(
         name: 'Night Flush',
         start: '10:00 PM',
@@ -5298,7 +5728,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                     children: [
                       // Table Header
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 8),
                         decoration: BoxDecoration(
                           color: const Color(0xFFF8FAFC),
                           borderRadius: BorderRadius.circular(8),
@@ -5474,15 +5905,18 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                           buttonId: prog.serialNumber.toString() + '_2900_ss',
                           label: buttonName.isNotEmpty ? buttonName : 'Start',
                           payloadKey: "2900",
-                          payloadValue: prog.serialNumber.toString() + ',' + prog.prgOnOff,
+                          payloadValue: prog.serialNumber.toString() +
+                              ',' +
+                              prog.prgOnOff,
                           color: prgOnOffInt >= 0
                               ? (isStop
                                   ? const Color(0xFFEF4444)
                                   : const Color(0xFF10B981))
                               : Colors.black26,
                           textColor: Colors.white,
-                          serverMsg:
-                              prog.programName + ' ' + ProgramCodeHelper.getDescription(prgOnOffInt),
+                          serverMsg: prog.programName +
+                              ' ' +
+                              ProgramCodeHelper.getDescription(prgOnOffInt),
                         ),
                       ),
                     ),
@@ -5503,12 +5937,15 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                             buttonId: prog.serialNumber.toString() + '_2900_pr',
                             label: prgPrName.isNotEmpty ? prgPrName : 'Pause',
                             payloadKey: "2900",
-                            payloadValue:
-                                prog.serialNumber.toString() + ',' + prog.prgPauseResume,
+                            payloadValue: prog.serialNumber.toString() +
+                                ',' +
+                                prog.prgPauseResume,
                             color: Colors.white,
                             textColor: const Color(0xFFD97706),
-                            serverMsg:
-                                prog.programName + ' ' + ProgramCodeHelper.getDescription(prgPauseResumeInt),
+                            serverMsg: prog.programName +
+                                ' ' +
+                                ProgramCodeHelper.getDescription(
+                                    prgPauseResumeInt),
                           ),
                         ),
                       ),
@@ -5588,17 +6025,16 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     required String name,
     required String type,
     required bool isRunning,
+    VoidCallback? onTap,
   }) {
-    return Container(
+    final card = Container(
       width: 125,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: isRunning
-              ? const Color(0xFF10B981)
-              : const Color(0xFFE2E8F0),
+          color: isRunning ? const Color(0xFF10B981) : const Color(0xFFE2E8F0),
           width: isRunning ? 1.4 : 1,
         ),
       ),
@@ -5646,12 +6082,20 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
             height: 6,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: isRunning
-                  ? const Color(0xFF16A34A)
-                  : const Color(0xFF94A3B8),
+              color:
+                  isRunning ? const Color(0xFF16A34A) : const Color(0xFF94A3B8),
             ),
           ),
         ],
+      ),
+    );
+    if (onTap == null) return card;
+    return Tooltip(
+      message: 'View water source details',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: card,
       ),
     );
   }
@@ -5660,18 +6104,23 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     required String name,
     required String sub,
     required bool isRunning,
+    PumpModel? pump,
+    VoidCallback? onTap,
   }) {
-    return Container(
-      width: 130,
+    final int? reasonCode = pump != null ? int.tryParse(pump.reason) : null;
+    final hasReason = reasonCode != null && reasonCode > 0 && reasonCode != 31;
+
+    final card = Container(
+      width: 135,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: isRunning
-              ? const Color(0xFF10B981)
-              : const Color(0xFFE2E8F0),
-          width: isRunning ? 1.4 : 1,
+          color: hasReason
+              ? Colors.deepOrangeAccent
+              : (isRunning ? const Color(0xFF10B981) : const Color(0xFFE2E8F0)),
+          width: (isRunning || hasReason) ? 1.4 : 1,
         ),
       ),
       child: Row(
@@ -5679,17 +6128,15 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           Container(
             padding: const EdgeInsets.all(5),
             decoration: BoxDecoration(
-              color: isRunning
-                  ? const Color(0xFFDCFCE7)
-                  : const Color(0xFFF1F5F9),
+              color:
+                  isRunning ? const Color(0xFFDCFCE7) : const Color(0xFFF1F5F9),
               borderRadius: BorderRadius.circular(8),
             ),
             child: Icon(
               Icons.cyclone,
               size: 14,
-              color: isRunning
-                  ? const Color(0xFF16A34A)
-                  : const Color(0xFF64748B),
+              color:
+                  isRunning ? const Color(0xFF16A34A) : const Color(0xFF64748B),
             ),
           ),
           const SizedBox(width: 8),
@@ -5720,17 +6167,32 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
               ],
             ),
           ),
+          if (hasReason) ...[
+            const Icon(Icons.info_outline,
+                size: 13, color: Colors.deepOrangeAccent),
+            const SizedBox(width: 4),
+          ],
           Container(
             width: 6,
             height: 6,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: isRunning
-                  ? const Color(0xFF16A34A)
-                  : const Color(0xFF94A3B8),
+              color:
+                  isRunning ? const Color(0xFF16A34A) : const Color(0xFF94A3B8),
             ),
           ),
         ],
+      ),
+    );
+    if (onTap == null) return card;
+    return Tooltip(
+      message: hasReason
+          ? PumpReasonCode.fromCode(reasonCode!).content
+          : 'View pump voltage, current & controls',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: card,
       ),
     );
   }
@@ -5739,17 +6201,16 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     required String name,
     required String sub,
     required bool isRunning,
+    VoidCallback? onTap,
   }) {
-    return Container(
+    final card = Container(
       width: 125,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: isRunning
-              ? const Color(0xFF10B981)
-              : const Color(0xFFE2E8F0),
+          color: isRunning ? const Color(0xFF10B981) : const Color(0xFFE2E8F0),
           width: isRunning ? 1.4 : 1,
         ),
       ),
@@ -5797,12 +6258,20 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
             height: 6,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: isRunning
-                  ? const Color(0xFF16A34A)
-                  : const Color(0xFF94A3B8),
+              color:
+                  isRunning ? const Color(0xFF16A34A) : const Color(0xFF94A3B8),
             ),
           ),
         ],
+      ),
+    );
+    if (onTap == null) return card;
+    return Tooltip(
+      message: 'View filtration site & pressure sensors',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: card,
       ),
     );
   }
@@ -5811,17 +6280,17 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     required String name,
     required String sub,
     required bool isInjecting,
+    VoidCallback? onTap,
   }) {
-    return Container(
+    final card = Container(
       width: 165,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: isInjecting
-              ? const Color(0xFFF59E0B)
-              : const Color(0xFFE2E8F0),
+          color:
+              isInjecting ? const Color(0xFFF59E0B) : const Color(0xFFE2E8F0),
           width: isInjecting ? 1.4 : 1,
         ),
       ),
@@ -5833,8 +6302,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
               color: const Color(0xFFFEF3C7),
               borderRadius: BorderRadius.circular(8),
             ),
-            child: const Icon(Icons.science,
-                size: 14, color: Color(0xFFD97706)),
+            child:
+                const Icon(Icons.science, size: 14, color: Color(0xFFD97706)),
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -5877,23 +6346,31 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         ],
       ),
     );
+    if (onTap == null) return card;
+    return Tooltip(
+      message: 'Open fertilizer live status panel',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: card,
+      ),
+    );
   }
 
   Widget _buildFlowAgitatorNode({
     required String name,
     required String sub,
     required bool isRunning,
+    VoidCallback? onTap,
   }) {
-    return Container(
+    final card = Container(
       width: 110,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: isRunning
-              ? const Color(0xFFF59E0B)
-              : const Color(0xFFE2E8F0),
+          color: isRunning ? const Color(0xFFF59E0B) : const Color(0xFFE2E8F0),
           width: isRunning ? 1.4 : 1,
         ),
       ),
@@ -5905,8 +6382,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
               color: const Color(0xFFF1F5F9),
               borderRadius: BorderRadius.circular(8),
             ),
-            child: const Icon(Icons.cached,
-                size: 14, color: Color(0xFF64748B)),
+            child: const Icon(Icons.cached, size: 14, color: Color(0xFF64748B)),
           ),
           const SizedBox(width: 6),
           Expanded(
@@ -5941,12 +6417,20 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
             height: 6,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: isRunning
-                  ? const Color(0xFFD97706)
-                  : const Color(0xFF94A3B8),
+              color:
+                  isRunning ? const Color(0xFFD97706) : const Color(0xFF94A3B8),
             ),
           ),
         ],
+      ),
+    );
+    if (onTap == null) return card;
+    return Tooltip(
+      message: 'Open fertilizer live status panel',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: card,
       ),
     );
   }
@@ -5955,9 +6439,21 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     required String name,
     required String sub,
     required bool isOpen,
+    MainValveModel? mainValve,
+    MqttPayloadProvider? mqttProvider,
+    VoidCallback? onTap,
   }) {
-    return Container(
-      width: 130,
+    final hasIp = mainValve != null && mainValve.inputPressure.isNotEmpty;
+    if (hasIp && mqttProvider != null) {
+      for (final s in mainValve.inputPressure) {
+        final upd = mqttProvider.getSensorUpdatedValve(s.sNo.toString());
+        final parts = upd?.split(',') ?? [];
+        if (parts.length > 1) s.value = parts[1];
+      }
+    }
+
+    final card = Container(
+      width: 135,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: Colors.white,
@@ -5967,65 +6463,93 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           width: isOpen ? 1.4 : 1,
         ),
       ),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            padding: const EdgeInsets.all(5),
-            decoration: BoxDecoration(
-              color: isOpen
-                  ? const Color(0xFFDCFCE7)
-                  : const Color(0xFFF1F5F9),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Icon(
-              Icons.adjust,
-              size: 14,
-              color: isOpen
-                  ? const Color(0xFF16A34A)
-                  : const Color(0xFF64748B),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  name,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF0F172A),
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(5),
+                decoration: BoxDecoration(
+                  color: isOpen
+                      ? const Color(0xFFDCFCE7)
+                      : const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(8),
                 ),
-                Text(
-                  sub,
-                  style: TextStyle(
-                    fontSize: 9,
-                    color: isOpen
-                        ? const Color(0xFF16A34A)
-                        : const Color(0xFF64748B),
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                child: Icon(
+                  Icons.adjust,
+                  size: 14,
+                  color: isOpen
+                      ? const Color(0xFF16A34A)
+                      : const Color(0xFF64748B),
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      name,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0F172A),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      sub,
+                      style: TextStyle(
+                        fontSize: 9,
+                        color: isOpen
+                            ? const Color(0xFF16A34A)
+                            : const Color(0xFF64748B),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: isOpen
+                      ? const Color(0xFF16A34A)
+                      : const Color(0xFF94A3B8),
+                ),
+              ),
+            ],
           ),
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: isOpen
-                  ? const Color(0xFF16A34A)
-                  : const Color(0xFF94A3B8),
+          if (mainValve != null && mainValve.inputPressure.isNotEmpty) ...[
+            const SizedBox(height: 5),
+            _buildSensorBadgePill(
+              icon: Icons.speed,
+              color: Colors.orange,
+              label: 'IP',
+              onTap: () => _showMainValveSensorsDialog(
+                context,
+                mainValve,
+                initialSection: 'inputPressure',
+              ),
             ),
-          ),
+          ],
         ],
+      ),
+    );
+    if (onTap == null) return card;
+    return Tooltip(
+      message: 'View main valve details & sensors',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: card,
       ),
     );
   }
@@ -6035,8 +6559,9 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     required String label,
     required String value,
     required Color iconColor,
+    VoidCallback? onTap,
   }) {
-    return Container(
+    final badge = Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       decoration: BoxDecoration(
         color: const Color(0xFFF8FAFC),
@@ -6072,15 +6597,27 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         ],
       ),
     );
+    if (onTap == null) return badge;
+    return Tooltip(
+      message: 'View $label gauge & hourly history',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: badge,
+      ),
+    );
   }
 
   Widget _buildFlowValveNode({
     required String name,
     required String sub,
     required bool isOpen,
+    ValveModel? valve,
+    MqttPayloadProvider? mqttProvider,
+    VoidCallback? onTap,
   }) {
-    return Container(
-      width: 85,
+    final card = Container(
+      width: 96,
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       decoration: BoxDecoration(
         color: Colors.white,
@@ -6099,9 +6636,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
               Icon(
                 Icons.filter_tilt_shift,
                 size: 14,
-                color: isOpen
-                    ? const Color(0xFF16A34A)
-                    : const Color(0xFF94A3B8),
+                color:
+                    isOpen ? const Color(0xFF16A34A) : const Color(0xFF94A3B8),
               ),
               Container(
                 width: 6,
@@ -6130,12 +6666,25 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
             sub,
             style: TextStyle(
               fontSize: 9,
-              color: isOpen
-                  ? const Color(0xFF16A34A)
-                  : const Color(0xFF94A3B8),
+              color: isOpen ? const Color(0xFF16A34A) : const Color(0xFF94A3B8),
             ),
           ),
+          if (valve != null &&
+              mqttProvider != null &&
+              _valveHasAnySensor(valve)) ...[
+            const SizedBox(height: 5),
+            _buildValveSensorChips(context, valve, mqttProvider),
+          ],
         ],
+      ),
+    );
+    if (onTap == null) return card;
+    return Tooltip(
+      message: 'View valve sensors & details',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: card,
       ),
     );
   }
@@ -6146,8 +6695,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     double length = 24,
     double thickness = 2.5,
   }) {
-    final color =
-        isActive ? const Color(0xFF0284C7) : const Color(0xFFCBD5E1);
+    final color = isActive ? const Color(0xFF0284C7) : const Color(0xFFCBD5E1);
     if (isHorizontal) {
       return Container(
         width: length,
@@ -6435,7 +6983,12 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
 
     if (activeSensors > 0) {
       final avg = (sumVal / activeSensors).toStringAsFixed(0);
-      return 'Avg ' + avg + '% · ' + activeSensors.toString() + ' of ' + totalSensors.toString();
+      return 'Avg ' +
+          avg +
+          '% · ' +
+          activeSensors.toString() +
+          ' of ' +
+          totalSensors.toString();
     }
     return 'Avg 58% · 23 of 24';
   }
@@ -6449,7 +7002,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         type: 'CRITICAL',
         title: 'No communication to controller',
         subtitle: 'Controller is offline · Check network or power supply',
-        time: DateFormat('hh:mm a').format(DateTime.now()),
+        time: '--',
         badgeBg: const Color(0xFFDC2626),
         containerBorder: const Color(0xFFFECACA),
         containerBg: const Color(0xFFFFF1F2),
@@ -6457,9 +7010,11 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     }
 
     // 1. Parse real alarm payload from controller (alarmDL)
-    if (mqttProvider.alarmDL.isNotEmpty &&
-        mqttProvider.alarmDL.first.isNotEmpty) {
-      for (final rawAlarm in mqttProvider.alarmDL) {
+    final rawAlarmList = widget.viewModel.alarmDL.isNotEmpty
+        ? widget.viewModel.alarmDL
+        : mqttProvider.alarmDL;
+    if (rawAlarmList.isNotEmpty) {
+      for (final rawAlarm in rawAlarmList) {
         if (rawAlarm.trim().isEmpty) continue;
         final values = rawAlarm.split(',');
         if (values.length < 3) continue;
@@ -6481,13 +7036,16 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           if (lMatch != null) locName = lMatch.name;
         }
 
-        String alarmTime = '';
-        if (values.length > 6 && values[6].trim().isNotEmpty) {
-          alarmTime = values[6].trim();
-        } else if (values.length > 5 && values[5].trim().isNotEmpty) {
-          alarmTime = values[5].trim();
-        } else {
-          alarmTime = DateFormat('hh:mm a').format(DateTime.now());
+        final datePart = values.length > 5 ? values[5].trim() : '';
+        final timePart = values.length > 6 ? values[6].trim() : '';
+        final combinedDateTime = '$datePart $timePart'.trim();
+        String alarmTime = '--';
+        if (combinedDateTime.isNotEmpty) {
+          try {
+            alarmTime = Formatters().formatRelativeTime(combinedDateTime);
+          } catch (_) {
+            alarmTime = timePart.isNotEmpty ? timePart : combinedDateTime;
+          }
         }
 
         final isWarning = (values.length > 7 && values[7].trim() == '1');
@@ -6507,28 +7065,6 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
               isWarning ? const Color(0xFFFFFBEB) : const Color(0xFFFFF1F2),
         ));
       }
-    }
-
-    // 2. If no active alarms from controller, display static alarm data (never "System Idle"!)
-    if (alerts.isEmpty) {
-      alerts.add(_AlertItemData(
-        type: 'CRITICAL',
-        title: 'Low line pressure',
-        subtitle: 'Irrigation Line 1 · 1.2 bar (below 2.0 bar min)',
-        time: '09:12 AM',
-        badgeBg: const Color(0xFFDC2626),
-        containerBorder: const Color(0xFFFECACA),
-        containerBg: const Color(0xFFFFF1F2),
-      ));
-      alerts.add(_AlertItemData(
-        type: 'WARNING',
-        title: 'Flow below setpoint',
-        subtitle: 'Line 2 · Flow rate 12.4 l/s (-25% deviation)',
-        time: '08:45 AM',
-        badgeBg: const Color(0xFFF59E0B),
-        containerBorder: const Color(0xFFFED7AA),
-        containerBg: const Color(0xFFFFFBEB),
-      ));
     }
 
     final openCount =
@@ -6564,7 +7100,38 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
             ],
           ),
           const SizedBox(height: 12),
-          ...alerts.map((alert) {
+          if (alerts.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.check_circle_outline_rounded,
+                        size: 28, color: Color(0xFF10B981)),
+                    SizedBox(height: 6),
+                    Text(
+                      'No Active Alarms',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    SizedBox(height: 2),
+                    Text(
+                      'All controllers and irrigation lines operating normally.',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFF64748B),
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else ...alerts.map((alert) {
             return Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Container(
@@ -6638,7 +7205,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
   // BOTTOM IRRIGATION SEGMENTS (Figma SCHEDULED PROGRAM Card Grid)
   Widget _buildIrrigationSegmentsSection() {
     final programs = widget.masterController.programList;
-    final runningCount = _livePrograms.length;
+    final runningCount =
+        widget.viewModel.isNotCommunicate ? 0 : _livePrograms.length;
     final hasProgramOnOff =
         widget.masterController.getPermissionStatus("Program On/Off Manually");
     final mqttProvider = context.watch<MqttPayloadProvider>();
@@ -6827,9 +7395,10 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     MqttPayloadProvider mqttProvider,
     bool hasProgramOnOff,
   ) {
+    final bool isOffline = widget.viewModel.isNotCommunicate;
     // Extract live percentage directly from scheduledProgramPayload matching serialNumber or fallback to prog
     int displayPercentage = prog.programStatusPercentage;
-    if (mqttProvider.scheduledProgramPayload.isNotEmpty) {
+    if (!isOffline && mqttProvider.scheduledProgramPayload.isNotEmpty) {
       for (final sp in mqttProvider.scheduledProgramPayload) {
         final parts = sp.split(',');
         if (parts.length > 6) {
@@ -6845,25 +7414,29 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         }
       }
     }
-    final isNextSchedule = mqttProvider.nextSchedule.any((item) {
-      final parts = item.split(',');
-      if (parts.isEmpty) return false;
-      final pId = parts[0].trim();
-      return pId == prog.serialNumber.toString() ||
-          (int.tryParse(pId) == prog.serialNumber);
-    });
+    final isNextSchedule = !isOffline &&
+        mqttProvider.nextSchedule.any((item) {
+          final parts = item.split(',');
+          if (parts.isEmpty) return false;
+          final pId = parts[0].trim();
+          return pId == prog.serialNumber.toString() ||
+              (int.tryParse(pId) == prog.serialNumber);
+        });
 
-    final liveProg = _livePrograms
-        .where((p) =>
-            p.programId == prog.serialNumber.toString() ||
-            p.programName.toLowerCase().trim() ==
-                prog.programName.toLowerCase().trim())
-        .firstOrNull;
+    final liveProg = isOffline
+        ? null
+        : _livePrograms
+            .where((p) =>
+                p.programId == prog.serialNumber.toString() ||
+                p.programName.toLowerCase().trim() ==
+                    prog.programName.toLowerCase().trim())
+            .firstOrNull;
 
     final isRunning = liveProg != null && !isNextSchedule;
-    final isPaused = (liveProg != null && liveProg.isPaused) ||
-        prog.prgPauseResume == '1' ||
-        prog.prgPauseResume == '3';
+    final isPaused = !isOffline &&
+        ((liveProg != null && liveProg.isPaused) ||
+            prog.prgPauseResume == '1' ||
+            prog.prgPauseResume == '3');
 
     final methodStr = prog.selectedSchedule.isNotEmpty
         ? prog.selectedSchedule
@@ -6959,11 +7532,13 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(3),
                   child: LinearProgressIndicator(
-                    value: (displayPercentage / 100.0).clamp(0.0, 1.0),
+                    value: isOffline
+                        ? 0.0
+                        : (displayPercentage / 100.0).clamp(0.0, 1.0),
                     minHeight: 4,
                     backgroundColor: const Color(0xFFF1F5F9),
                     valueColor: AlwaysStoppedAnimation<Color>(
-                      displayPercentage > 0
+                      (!isOffline && displayPercentage > 0)
                           ? const Color(0xFF10B981)
                           : const Color(0xFFE2E8F0),
                     ),
@@ -6972,7 +7547,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
               ),
               const SizedBox(width: 8),
               Text(
-                '$displayPercentage%',
+                isOffline ? '--' : '$displayPercentage%',
                 style: const TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
@@ -7883,9 +8458,27 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
             const Divider(color: Color(0xFFF1F5F9), height: 16, thickness: 1),
             _buildSourceSectionHeader('PUMPS'),
             if (card.inletPumps.isNotEmpty)
-              _buildSourceItemRow('Inlet pump', card.inletPumps),
+              _buildSourceItemRow(
+                'Inlet pump',
+                card.inletPumps,
+                onItemTap: (item) {
+                  final pump = card.pumpLookup[item];
+                  if (pump != null) {
+                    _showPumpDetailsDialog(context, pump, isSourcePump: true);
+                  }
+                },
+              ),
             if (card.outletPumps.isNotEmpty)
-              _buildSourceItemRow('Outlet pump', card.outletPumps),
+              _buildSourceItemRow(
+                'Outlet pump',
+                card.outletPumps,
+                onItemTap: (item) {
+                  final pump = card.pumpLookup[item];
+                  if (pump != null) {
+                    _showPumpDetailsDialog(context, pump, isSourcePump: false);
+                  }
+                },
+              ),
           ],
 
           // 4. VALVES Section
@@ -7893,9 +8486,17 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
             const Divider(color: Color(0xFFF1F5F9), height: 16, thickness: 1),
             _buildSourceSectionHeader('VALVES'),
             if (card.inletValves.isNotEmpty)
-              _buildValveItemRow('Inlet valve', card.inletValves),
+              _buildValveItemRow(
+                'Inlet valve',
+                card.inletValves,
+                valveLookup: card.valveLookup,
+              ),
             if (card.outletValves.isNotEmpty)
-              _buildValveItemRow('Outlet valve', card.outletValves),
+              _buildValveItemRow(
+                'Outlet valve',
+                card.outletValves,
+                valveLookup: card.valveLookup,
+              ),
           ],
 
           // 5. LEVEL AND FLOATS Section
@@ -7907,7 +8508,14 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
             const Divider(color: Color(0xFFF1F5F9), height: 16, thickness: 1),
             _buildSourceSectionHeader('LEVEL AND FLOATS'),
             if (card.levelSensor.isNotEmpty)
-              _buildSourceItemRow('Level', [card.levelSensor]),
+              _buildSourceItemRow(
+                'Level',
+                [card.levelSensor],
+                onItemTap: card.levelSensorModel != null
+                    ? (_) => _showSensorDialog(
+                        context, card.levelSensorModel!, 'Level Sensor')
+                    : null,
+              ),
             if (card.topFloatInlet.isNotEmpty)
               _buildSourceItemRow(
                   'Top float for inlet pumps', [card.topFloatInlet]),
@@ -7926,7 +8534,14 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           if (card.outletWaterMeter.isNotEmpty) ...[
             const Divider(color: Color(0xFFF1F5F9), height: 16, thickness: 1),
             _buildSourceSectionHeader('METERING'),
-            _buildSourceItemRow('Outlet water meter', [card.outletWaterMeter]),
+            _buildSourceItemRow(
+              'Outlet water meter',
+              [card.outletWaterMeter],
+              onItemTap: card.waterMeterModel != null
+                  ? (_) => _showSensorDialog(
+                      context, card.waterMeterModel!, 'Water Meter')
+                  : null,
+            ),
           ],
         ],
       ),
@@ -7948,7 +8563,11 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     );
   }
 
-  Widget _buildSourceItemRow(String label, List<String> items) {
+  Widget _buildSourceItemRow(
+    String label,
+    List<String> items, {
+    void Function(String item)? onItemTap,
+  }) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
@@ -7969,7 +8588,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
             runSpacing: 4,
             alignment: WrapAlignment.end,
             children: items.where((it) => it.isNotEmpty).map((item) {
-              return Container(
+              final chip = Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
                   color: const Color(0xFFDCFCE7),
@@ -7984,6 +8603,12 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                   ),
                 ),
               );
+              if (onItemTap == null) return chip;
+              return InkWell(
+                onTap: () => onItemTap(item),
+                borderRadius: BorderRadius.circular(6),
+                child: chip,
+              );
             }).toList(),
           ),
         ],
@@ -7991,11 +8616,40 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     );
   }
 
-  Widget _buildValveItemRow(String label, List<String> valves,
-      {int maxDisplay = 6}) {
+  Widget _buildValveItemRow(
+    String label,
+    List<String> valves, {
+    int maxDisplay = 6,
+    Map<String, ValveModel> valveLookup = const {},
+  }) {
     final hasMany = valves.length > maxDisplay;
     final displayValves = hasMany ? valves.take(maxDisplay).toList() : valves;
     final remainingCount = valves.length - maxDisplay;
+
+    Widget buildChip(String v) {
+      final valveModel = valveLookup[v];
+      final chip = Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: const Color(0xFFDCFCE7),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(
+          v,
+          style: const TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFF15803D),
+          ),
+        ),
+      );
+      if (valveModel == null) return chip;
+      return InkWell(
+        onTap: () => _showValveSensorsDialog(context, valveModel),
+        borderRadius: BorderRadius.circular(6),
+        child: chip,
+      );
+    }
 
     if (valves.length <= 3) {
       return Padding(
@@ -8016,24 +8670,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
               spacing: 6,
               runSpacing: 4,
               alignment: WrapAlignment.end,
-              children: valves.map((v) {
-                return Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFDCFCE7),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    v,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF15803D),
-                    ),
-                  ),
-                );
-              }).toList(),
+              children: valves.map(buildChip).toList(),
             ),
           ],
         ),
@@ -8082,24 +8719,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
               runSpacing: 6,
               alignment: WrapAlignment.end,
               children: [
-                ...displayValves.map((v) {
-                  return Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFDCFCE7),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      v,
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF15803D),
-                      ),
-                    ),
-                  );
-                }),
+                ...displayValves.map(buildChip),
                 if (hasMany)
                   Container(
                     padding:
@@ -8181,28 +8801,51 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
       type = 'Tank';
     }
 
+    // Build lookup maps for interactive popups
+    final Map<String, PumpModel> pumpLookup = {};
+    final Map<String, ValveModel> valveLookup = {};
+    SensorModel? levelSensorModel;
+    SensorModel? waterMeterModel;
+
     // Inlet Pumps
     final Set<String> inPumpNames = {};
     for (final p in ws.inletPump) {
-      if (p.name.isNotEmpty) inPumpNames.add(p.name);
+      if (p.name.isNotEmpty) {
+        inPumpNames.add(p.name);
+        pumpLookup[p.name] = p;
+      }
     }
     if (inPumpNames.isEmpty && ws.inletPumpSno.isNotEmpty) {
       for (final sNo in ws.inletPumpSno) {
         final match = configObjects.where((o) => o.sNo == sNo).firstOrNull;
-        if (match != null && match.name.isNotEmpty) inPumpNames.add(match.name);
+        if (match != null && match.name.isNotEmpty) {
+          inPumpNames.add(match.name);
+          pumpLookup.putIfAbsent(
+            match.name,
+            () => PumpModel(sNo: match.sNo, name: match.name, waterMeter: []),
+          );
+        }
       }
     }
 
     // Outlet Pumps
     final Set<String> outPumpNames = {};
     for (final p in ws.outletPump) {
-      if (p.name.isNotEmpty) outPumpNames.add(p.name);
+      if (p.name.isNotEmpty) {
+        outPumpNames.add(p.name);
+        pumpLookup[p.name] = p;
+      }
     }
     if (outPumpNames.isEmpty && ws.outletPumpSno.isNotEmpty) {
       for (final sNo in ws.outletPumpSno) {
         final match = configObjects.where((o) => o.sNo == sNo).firstOrNull;
-        if (match != null && match.name.isNotEmpty)
+        if (match != null && match.name.isNotEmpty) {
           outPumpNames.add(match.name);
+          pumpLookup.putIfAbsent(
+            match.name,
+            () => PumpModel(sNo: match.sNo, name: match.name, waterMeter: []),
+          );
+        }
       }
     }
 
@@ -8211,8 +8854,9 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     if (ws.inletTankValveSno.isNotEmpty) {
       for (final sNo in ws.inletTankValveSno) {
         final match = configObjects.where((o) => o.sNo == sNo).firstOrNull;
-        if (match != null && match.name.isNotEmpty)
+        if (match != null && match.name.isNotEmpty) {
           inValveNames.add(match.name);
+        }
       }
     }
 
@@ -8221,8 +8865,9 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     if (ws.outletTankValveSno.isNotEmpty) {
       for (final sNo in ws.outletTankValveSno) {
         final match = configObjects.where((o) => o.sNo == sNo).firstOrNull;
-        if (match != null && match.name.isNotEmpty)
+        if (match != null && match.name.isNotEmpty) {
           outValveNames.add(match.name);
+        }
       }
     }
     for (final o in configObjects) {
@@ -8234,6 +8879,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     }
     for (final line in linesToDisplay) {
       for (final v in line.valveObjects) {
+        if (v.name.isNotEmpty) valveLookup[v.name] = v;
         if (v.waterSources.any((s) => s.sNo == ws.sNo)) {
           if (v.name.isNotEmpty) outValveNames.add(v.name);
         }
@@ -8245,6 +8891,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     double percentage = 0.0;
     if (ws.level.isNotEmpty) {
       final lvl = ws.level.first;
+      levelSensorModel = lvl;
       levelSensorName = lvl.name;
       percentage = _extractSensorPercent(mqttProvider, lvl.sNo.toString(), 0.0);
       if (percentage == 0.0 && lvl.value.isNotEmpty) {
@@ -8260,6 +8907,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
               (o.location == ws.sNo || o.assignObject.contains(ws.sNo)))
           .firstOrNull;
       if (matchedLvl != null) {
+        levelSensorModel = SensorModel.fromConfigObject(matchedLvl);
         levelSensorName = matchedLvl.name;
         percentage =
             _extractSensorPercent(mqttProvider, matchedLvl.sNo.toString(), 0.0);
@@ -8308,6 +8956,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     String waterMeterName = '';
     for (final p in ws.outletPump) {
       if (p.waterMeter.isNotEmpty) {
+        waterMeterModel = p.waterMeter.first;
         waterMeterName = p.waterMeter.first.name;
         break;
       }
@@ -8315,6 +8964,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     if (waterMeterName.isEmpty) {
       for (final p in ws.inletPump) {
         if (p.waterMeter.isNotEmpty) {
+          waterMeterModel = p.waterMeter.first;
           waterMeterName = p.waterMeter.first.name;
           break;
         }
@@ -8323,6 +8973,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
     if (waterMeterName.isEmpty) {
       for (final line in linesToDisplay) {
         if (line.waterMeter.isNotEmpty) {
+          waterMeterModel = line.waterMeter.first;
           waterMeterName = line.waterMeter.first.name;
           break;
         }
@@ -8335,6 +8986,7 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
               (o.location == ws.sNo || o.assignObject.contains(ws.sNo)))
           .firstOrNull;
       if (matchedMeter != null) {
+        waterMeterModel = SensorModel.fromConfigObject(matchedMeter);
         waterMeterName = matchedMeter.name;
       }
     }
@@ -8364,6 +9016,11 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
       topFloatOutlet: topFloatOut,
       bottomFloatOutlet: botFloatOut,
       outletWaterMeter: waterMeterName,
+      sourceModel: ws,
+      pumpLookup: pumpLookup,
+      valveLookup: valveLookup,
+      levelSensorModel: levelSensorModel,
+      waterMeterModel: waterMeterModel,
     );
   }
 
@@ -9897,14 +10554,17 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
         final totSec = _parseDurationToSeconds(liveSite!.irrigationDurationQty);
         final compSec =
             _parseDurationToSeconds(liveSite.irrigationDurationCompleted);
-        if (_lastFertMqttIrrigationCompleted != liveSite.irrigationDurationCompleted) {
-          _lastFertMqttIrrigationCompleted = liveSite.irrigationDurationCompleted;
+        if (_lastFertMqttIrrigationCompleted !=
+            liveSite.irrigationDurationCompleted) {
+          _lastFertMqttIrrigationCompleted =
+              liveSite.irrigationDurationCompleted;
           _fertLiveIrrigationSeconds = compSec;
         }
         final currentIrrSec = _fertLiveIrrigationSeconds ?? compSec;
         final displayCompIrrHms = _formatSecondsToHms(currentIrrSec);
 
-        progressRatio = totSec > 0 ? (currentIrrSec / totSec).clamp(0.0, 1.0) : 0.0;
+        progressRatio =
+            totSec > 0 ? (currentIrrSec / totSec).clamp(0.0, 1.0) : 0.0;
         // Old UI logic: directly displays set and completed duration from MQTT
         progressRight =
             'Total Duration : ${liveSite.irrigationDurationQty} / $displayCompIrrHms';
@@ -10055,13 +10715,11 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           _lastChannelMqttCompleted.remove(chKey);
         }
 
-        final int currentLiveSec = isChannelActive
-            ? (_channelLiveElapsedSeconds[chKey] ?? cSec)
-            : 0;
+        final int currentLiveSec =
+            isChannelActive ? (_channelLiveElapsedSeconds[chKey] ?? cSec) : 0;
         final String displayTotDur = isChannelActive ? totDur : '00:00:00';
-        final String displayCompDur = isChannelActive
-            ? _formatSecondsToHms(currentLiveSec)
-            : '00:00:00';
+        final String displayCompDur =
+            isChannelActive ? _formatSecondsToHms(currentLiveSec) : '00:00:00';
         final double p = (isChannelActive && tSec > 0)
             ? (currentLiveSec / tSec).clamp(0.0, 1.0)
             : 0.0;
@@ -10069,7 +10727,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
 
         String channelDisplayName;
         if (ch.name.isNotEmpty) {
-          channelDisplayName = ch.name.replaceAll(RegExp(r'Injector\s*', caseSensitive: false), 'Channel ');
+          channelDisplayName = ch.name.replaceAll(
+              RegExp(r'Injector\s*', caseSensitive: false), 'Channel ');
         } else {
           channelDisplayName = 'Channel ${chIndex + 1}';
         }
@@ -10080,7 +10739,9 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           durationStr: displayTotDur,
           progress: p,
           percent: pct,
-          detail: isChannelActive && tSec > 0 ? '$displayCompDur / $displayTotDur' : '—',
+          detail: isChannelActive && tSec > 0
+              ? '$displayCompDur / $displayTotDur'
+              : '—',
         ));
       }
     } else {
@@ -10159,13 +10820,11 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           _lastChannelMqttCompleted.remove(chKey);
         }
 
-        final int currentLiveSec = isChannelActive
-            ? (_channelLiveElapsedSeconds[chKey] ?? cSec)
-            : 0;
+        final int currentLiveSec =
+            isChannelActive ? (_channelLiveElapsedSeconds[chKey] ?? cSec) : 0;
         final String displayTotDur = isChannelActive ? totDur : '00:00:00';
-        final String displayCompDur = isChannelActive
-            ? _formatSecondsToHms(currentLiveSec)
-            : '00:00:00';
+        final String displayCompDur =
+            isChannelActive ? _formatSecondsToHms(currentLiveSec) : '00:00:00';
         final double p = (isChannelActive && tSec > 0)
             ? (currentLiveSec / tSec).clamp(0.0, 1.0)
             : 0.0;
@@ -10173,7 +10832,8 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
 
         String channelDisplayName;
         if (channelName.isNotEmpty) {
-          channelDisplayName = channelName.replaceAll(RegExp(r'Injector\s*', caseSensitive: false), 'Channel ');
+          channelDisplayName = channelName.replaceAll(
+              RegExp(r'Injector\s*', caseSensitive: false), 'Channel ');
         } else {
           channelDisplayName = 'Channel ${i + 1}';
         }
@@ -10184,7 +10844,9 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           durationStr: displayTotDur,
           progress: p,
           percent: pct,
-          detail: isChannelActive && tSec > 0 ? '$displayCompDur / $displayTotDur' : '—',
+          detail: isChannelActive && tSec > 0
+              ? '$displayCompDur / $displayTotDur'
+              : '—',
         ));
       }
     }
@@ -11195,15 +11857,22 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
           ),
           child: Row(
             children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF3B82F6),
+              Tooltip(
+                message: 'Connect via Bluetooth',
+                child: InkWell(
+                  onTap: () => _openMasterBluetoothPage(context),
                   borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF3B82F6),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(Icons.bluetooth,
+                        color: Colors.white, size: 24),
+                  ),
                 ),
-                child:
-                    const Icon(Icons.bluetooth, color: Colors.white, size: 24),
               ),
               const SizedBox(width: 14),
               Column(
@@ -11638,12 +12307,49 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
                         ),
                       ),
                       const SizedBox(width: 10),
-                      const Icon(Icons.bluetooth,
-                          size: 18, color: Color(0xFF94A3B8)),
-                      const SizedBox(width: 8),
-                      const Icon(Icons.edit_outlined,
-                          size: 18, color: Color(0xFF94A3B8)),
-                      const SizedBox(width: 8),
+                      if (AppConstants.pumpWifiDefault
+                          .contains(node.modelId)) ...[
+                        Tooltip(
+                          message: 'Connect via Bluetooth Audio / WiFi Default',
+                          child: InkWell(
+                            onTap: () =>
+                                _openPumpWifiBluetoothPage(context, node),
+                            borderRadius: BorderRadius.circular(8),
+                            child: const Padding(
+                              padding: EdgeInsets.all(4),
+                              child: Icon(Icons.bluetooth_audio,
+                                  size: 18, color: Color(0xFF64748B)),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      Tooltip(
+                        message: 'Connect via Bluetooth',
+                        child: InkWell(
+                          onTap: () => _openNodeBluetoothPage(context, node),
+                          borderRadius: BorderRadius.circular(8),
+                          child: const Padding(
+                            padding: EdgeInsets.all(4),
+                            child: Icon(Icons.bluetooth,
+                                size: 18, color: Color(0xFF64748B)),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Tooltip(
+                        message: 'Change Node Name',
+                        child: InkWell(
+                          onTap: () => _showEditNodeNameDialog(context, node),
+                          borderRadius: BorderRadius.circular(8),
+                          child: const Padding(
+                            padding: EdgeInsets.all(4),
+                            child: Icon(Icons.edit_outlined,
+                                size: 18, color: Color(0xFF64748B)),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
                       Icon(
                         isExpanded
                             ? Icons.keyboard_arrow_up_rounded
@@ -12320,6 +13026,1293 @@ class _IrrigationLineDashboardState extends State<IrrigationLineDashboard> {
 
     return nodes;
   }
+
+  void _openMasterBluetoothPage(BuildContext context) {
+    final masterData = widget.masterController;
+    final loggedInUser = context.read<UserProvider>().loggedInUser;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => NodeConnectionPage(
+          nodeData: {
+            'controllerId': masterData.controllerId,
+            'deviceId': masterData.deviceId,
+            'deviceName': masterData.deviceName,
+            'categoryId': masterData.categoryId,
+            'categoryName': masterData.categoryName,
+            'modelId': masterData.modelId,
+            'modelName': masterData.modelName,
+            'interfaceTypeId': masterData.interfaceTypeId,
+            'interface': masterData.interface,
+            'relayOutput': masterData.relayOutput,
+            'latchOutput': masterData.latchOutput,
+            'analogInput': masterData.analogInput,
+            'digitalInput': masterData.digitalInput,
+          },
+          masterData: {
+            "userId": loggedInUser.id,
+            "customerId": widget.customerId,
+            "controllerId": masterData.controllerId,
+          },
+          connectMode: ConnectMode.normal,
+        ),
+      ),
+    );
+  }
+
+  void _openNodeBluetoothPage(BuildContext context, NodeListModel node) {
+    final loggedInUser = context.read<UserProvider>().loggedInUser;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => NodeConnectionPage(
+          nodeData: node.toJson(),
+          masterData: {
+            "userId": loggedInUser.id,
+            "customerId": widget.customerId,
+            "controllerId": widget.masterController.controllerId,
+          },
+          connectMode: ConnectMode.normal,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openPumpWifiBluetoothPage(
+      BuildContext context, NodeListModel node) async {
+    final loggedInUser = context.read<UserProvider>().loggedInUser;
+    final bleService = BluetoothBleService();
+    final blueService = BluetoothClassicService();
+
+    if (bleService.isConnected) {
+      final connectedBleDevice = bleService.connectedDevice;
+      if (connectedBleDevice != null) {
+        debugPrint('BLE device connected - disconnecting before update');
+        await bleService.disconnect(connectedBleDevice);
+      }
+    }
+
+    if (blueService.isConnected) {
+      debugPrint(
+          'Classic Bluetooth device connected - disconnecting before update');
+      await blueService.disconnect();
+    }
+
+    if (!context.mounted) return;
+
+    final Map<String, dynamic> data = {
+      'controllerId': node.controllerId,
+      'deviceId': node.deviceId,
+      'deviceName': node.deviceName,
+      'categoryId': node.categoryId,
+      'categoryName': node.categoryName,
+      'modelId': node.modelId,
+      'modelName': node.deviceName,
+      'InterfaceType': 1,
+      'interface': 'GSM',
+      'relayOutput': 3,
+      'latchOutput': 0,
+      'analogInput': 8,
+      'digitalInput': 4,
+    };
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => NodeConnectionPage(
+          nodeData: data,
+          masterData: {
+            "userId": loggedInUser.id,
+            "customerId": widget.customerId,
+            "controllerId": widget.masterController.controllerId,
+          },
+          connectMode: ConnectMode.pumpWifiDefault,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showEditNodeNameDialog(
+      BuildContext context, NodeListModel node) async {
+    final TextEditingController nodeNameController =
+        TextEditingController(text: node.deviceName);
+    final formKey = GlobalKey<FormState>();
+    bool isSaving = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return StatefulBuilder(
+          builder: (BuildContext innerContext, setDialogState) {
+            return AlertDialog(
+              title: const Text('Change Node Name'),
+              content: Form(
+                key: formKey,
+                child: TextFormField(
+                  controller: nodeNameController,
+                  maxLength: 30,
+                  decoration:
+                      const InputDecoration(hintText: "Enter node name"),
+                  validator: (value) {
+                    if (value == null || value.trim().isEmpty) {
+                      return 'Node name cannot be empty';
+                    }
+                    return null;
+                  },
+                ),
+              ),
+              actions: <Widget>[
+                TextButton(
+                  onPressed:
+                      isSaving ? null : () => Navigator.of(dialogContext).pop(),
+                  child: const Text('Cancel'),
+                ),
+                TextButton(
+                  onPressed: isSaving
+                      ? null
+                      : () async {
+                          if (!formKey.currentState!.validate()) return;
+                          final newName = nodeNameController.text.trim();
+                          final loggedInUser =
+                              context.read<UserProvider>().loggedInUser;
+                          final Map<String, Object> body = {
+                            "userId": widget.customerId,
+                            "controllerId":
+                                widget.masterController.controllerId,
+                            "nodeControllerId": node.controllerId,
+                            "deviceName": newName,
+                            "modifyUser": loggedInUser.id,
+                          };
+
+                          setDialogState(() => isSaving = true);
+                          try {
+                            final response = await Repository(HttpService())
+                                .updateUserNodeDetails(body);
+                            if (response.statusCode == 200) {
+                              final jsonData = jsonDecode(response.body);
+                              if (jsonData["code"] == 200) {
+                                if (mounted) {
+                                  setState(() {
+                                    node.deviceName = newName;
+                                  });
+                                }
+                                if (dialogContext.mounted) {
+                                  Navigator.of(dialogContext).pop();
+                                }
+                                if (context.mounted) {
+                                  GlobalSnackBar.show(context,
+                                      'Node name updated successfully', 200);
+                                }
+                                return;
+                              }
+                            }
+                            if (context.mounted) {
+                              GlobalSnackBar.show(
+                                  context, 'Failed to update node name', 400);
+                            }
+                          } catch (error) {
+                            debugPrint('Error updating node name: $error');
+                            if (context.mounted) {
+                              GlobalSnackBar.show(
+                                  context, 'Failed to update node name', 500);
+                            }
+                          } finally {
+                            if (innerContext.mounted) {
+                              setDialogState(() => isSaving = false);
+                            }
+                          }
+                        },
+                  child: isSaving
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('Save'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    nodeNameController.dispose();
+  }
+
+  // -------------------------------------------------------------
+  // OLD UI LOGIC POPUPS & VALVE SENSOR CHIPS (LT, IP, M, SOT)
+  // -------------------------------------------------------------
+
+  static const List<String> _pumpExcludedResetReasons = [
+    '3',
+    '4',
+    '5',
+    '6',
+    '21',
+    '22',
+    '23',
+    '24',
+    '25',
+    '26',
+    '27',
+    '28',
+    '29',
+    '30',
+    '31',
+  ];
+
+  bool _valveHasAnySensor(ValveModel valve) {
+    return valve.moistureSensors.isNotEmpty ||
+        valve.soilTemperature.isNotEmpty ||
+        valve.inputPressure.isNotEmpty ||
+        valve.lateralPressure.isNotEmpty;
+  }
+
+  Widget _buildSensorBadgePill({
+    required IconData icon,
+    required Color color,
+    required String label,
+    required VoidCallback onTap,
+    String? tooltip,
+  }) {
+    final pill = InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(20),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1.5),
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.12),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: color, width: 0.7),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 9, color: color),
+            const SizedBox(width: 2),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 8.5,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (tooltip == null || tooltip.isEmpty) return pill;
+    return Tooltip(message: tooltip, child: pill);
+  }
+
+  Widget _buildValveSensorChips(
+    BuildContext context,
+    ValveModel valve,
+    MqttPayloadProvider mqttProvider,
+  ) {
+    final List<Widget> chips = [];
+
+    if (valve.moistureSensors.isNotEmpty) {
+      for (final sensor in valve.moistureSensors) {
+        final upd = mqttProvider.getSensorUpdatedValve(sensor.sNo.toString());
+        final parts = upd?.split(',') ?? [];
+        if (parts.length > 1) sensor.value = parts[1];
+      }
+      final sensorList = valve.moistureSensors
+          .map((s) => {'name': s.name, 'value': s.value})
+          .toList();
+      final mColor = MyFunction().getMoistureColor(sensorList);
+      chips.add(_buildSensorBadgePill(
+        icon: Icons.water_drop,
+        color: mColor,
+        label: 'M',
+        tooltip:
+            'Moisture: ${valve.moistureSensors.map((s) => '${s.name}: ${s.value}').join(', ')}',
+        onTap: () =>
+            _showValveSensorsDialog(context, valve, initialSection: 'moisture'),
+      ));
+    }
+
+    if (valve.inputPressure.isNotEmpty) {
+      for (final sensor in valve.inputPressure) {
+        final upd = mqttProvider.getSensorUpdatedValve(sensor.sNo.toString());
+        final parts = upd?.split(',') ?? [];
+        if (parts.length > 1) sensor.value = parts[1];
+      }
+      final first = valve.inputPressure.first;
+      final unitVal = MyFunction().getUnitByParameter(
+              context, 'Pressure Sensor', first.value.toString()) ??
+          first.value;
+      chips.add(_buildSensorBadgePill(
+        icon: Icons.speed,
+        color: Colors.orange,
+        label: 'IP',
+        tooltip: 'Input Pressure: $unitVal',
+        onTap: () => _showValveSensorsDialog(context, valve,
+            initialSection: 'inputPressure'),
+      ));
+    }
+
+    if (valve.lateralPressure.isNotEmpty) {
+      for (final sensor in valve.lateralPressure) {
+        final upd = mqttProvider.getSensorUpdatedValve(sensor.sNo.toString());
+        final parts = upd?.split(',') ?? [];
+        if (parts.length > 1) sensor.value = parts[1];
+      }
+      final first = valve.lateralPressure.first;
+      final unitVal = MyFunction().getUnitByParameter(
+              context, 'Pressure Sensor', first.value.toString()) ??
+          first.value;
+      chips.add(_buildSensorBadgePill(
+        icon: Icons.speed,
+        color: Colors.lightBlue,
+        label: 'LT',
+        tooltip: 'Lateral Pressure: $unitVal',
+        onTap: () => _showValveSensorsDialog(context, valve,
+            initialSection: 'lateralPressure'),
+      ));
+    }
+
+    if (valve.soilTemperature.isNotEmpty) {
+      for (final sensor in valve.soilTemperature) {
+        final upd = mqttProvider.getSensorUpdatedValve(sensor.sNo.toString());
+        final parts = upd?.split(',') ?? [];
+        if (parts.length > 1) sensor.value = parts[1];
+      }
+      final first = valve.soilTemperature.first;
+      final unitVal = MyFunction().getUnitByParameter(
+              context, 'Temperature', first.value.toString()) ??
+          first.value;
+      chips.add(_buildSensorBadgePill(
+        icon: Icons.thermostat,
+        color: Colors.deepOrange,
+        label: 'SOT',
+        tooltip: 'Soil Temperature: $unitVal',
+        onTap: () =>
+            _showValveSensorsDialog(context, valve, initialSection: 'soilTemp'),
+      ));
+    }
+
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 3,
+      runSpacing: 2,
+      children: chips,
+    );
+  }
+
+  void _showValveSensorsDialog(
+    BuildContext context,
+    ValveModel valve, {
+    String? initialSection,
+  }) {
+    final hasAnySensor = _valveHasAnySensor(valve);
+    showDialog<void>(
+      context: context,
+      builder: (dialogCtx) {
+        return Dialog(
+          backgroundColor: Colors.white,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: hasAnySensor ? 600 : 340,
+              maxHeight: hasAnySensor
+                  ? MediaQuery.sizeOf(dialogCtx).height * 0.85
+                  : 150,
+            ),
+            child: Stack(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 4, bottom: 8),
+                  child: ValveSensorsPopover(
+                    valve: valve,
+                    customerId: widget.customerId,
+                    controllerId: widget.controllerId,
+                    initialSection: initialSection,
+                  ),
+                ),
+                Positioned(
+                  top: 6,
+                  right: 6,
+                  child: IconButton(
+                    icon: const Icon(Icons.close, size: 20),
+                    onPressed: () => Navigator.of(dialogCtx).pop(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showMainValveSensorsDialog(
+    BuildContext context,
+    MainValveModel valve, {
+    String? initialSection,
+  }) {
+    final hasAnySensor = valve.inputPressure.isNotEmpty;
+    showDialog<void>(
+      context: context,
+      builder: (dialogCtx) {
+        return Dialog(
+          backgroundColor: Colors.white,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: hasAnySensor ? 600 : 340,
+              maxHeight: hasAnySensor
+                  ? MediaQuery.sizeOf(dialogCtx).height * 0.85
+                  : 150,
+            ),
+            child: Stack(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 4, bottom: 8),
+                  child: MainValveSensorsPopover(
+                    valve: valve,
+                    customerId: widget.customerId,
+                    controllerId: widget.controllerId,
+                    initialSection: initialSection,
+                  ),
+                ),
+                Positioned(
+                  top: 6,
+                  right: 6,
+                  child: IconButton(
+                    icon: const Icon(Icons.close, size: 20),
+                    onPressed: () => Navigator.of(dialogCtx).pop(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showSensorDialog(
+    BuildContext context,
+    SensorModel sensor,
+    String sensorType,
+  ) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogCtx) {
+        return Dialog(
+          backgroundColor: Colors.white,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 600,
+              maxHeight: MediaQuery.sizeOf(dialogCtx).height * 0.85,
+            ),
+            child: SingleChildScrollView(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                sensor.name.isNotEmpty
+                                    ? sensor.name
+                                    : sensorType,
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                sensorType,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close, size: 20),
+                          onPressed: () => Navigator.of(dialogCtx).pop(),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 12),
+                    SensorPopoverContent(
+                      sensor: sensor,
+                      sensorType: sensorType,
+                      customerId: widget.customerId,
+                      controllerId: widget.controllerId,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showMultiSensorsDialog(
+    BuildContext context, {
+    required String title,
+    required List<MapEntry<SensorModel, String>> sensors,
+  }) {
+    if (sensors.isEmpty) return;
+    if (sensors.length == 1) {
+      _showSensorDialog(context, sensors.first.key, sensors.first.value);
+      return;
+    }
+
+    int selectedIdx = 0;
+    showDialog<void>(
+      context: context,
+      builder: (dialogCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            final active = sensors[selectedIdx];
+            return Dialog(
+              backgroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16)),
+              insetPadding:
+                  const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: 600,
+                  maxHeight: MediaQuery.sizeOf(dialogCtx).height * 0.85,
+                ),
+                child: SingleChildScrollView(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                title,
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.close, size: 20),
+                              onPressed: () => Navigator.of(dialogCtx).pop(),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: List.generate(sensors.length, (i) {
+                            final item = sensors[i];
+                            final isSelected = i == selectedIdx;
+                            return ChoiceChip(
+                              label: Text(
+                                item.key.name.isNotEmpty
+                                    ? item.key.name
+                                    : '${item.value} ${i + 1}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: isSelected
+                                      ? Colors.white
+                                      : const Color(0xFF0F172A),
+                                ),
+                              ),
+                              selected: isSelected,
+                              selectedColor: Theme.of(context).primaryColor,
+                              onSelected: (_) =>
+                                  setDialogState(() => selectedIdx = i),
+                            );
+                          }),
+                        ),
+                        const Divider(height: 16),
+                        SensorPopoverContent(
+                          key: ValueKey('sensor-${active.key.sNo}'),
+                          sensor: active.key,
+                          sensorType: active.value,
+                          customerId: widget.customerId,
+                          controllerId: widget.controllerId,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _showPumpDetailsDialog(
+    BuildContext context,
+    PumpModel pump, {
+    bool isSourcePump = true,
+  }) {
+    final isNova = [...AppConstants.ecoGemModelList].contains(widget.modelId);
+    final isTimeRegExp = RegExp(r'^([0-1]?\d|2[0-3]):[0-5]\d:[0-5]\d$');
+
+    showDialog<void>(
+      context: context,
+      builder: (dialogCtx) {
+        return Dialog(
+          backgroundColor: Colors.white,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: Consumer<MqttPayloadProvider>(
+              builder: (ctx, mqttProvider, _) {
+                final statusStr =
+                    mqttProvider.getPumpOnOffStatus(pump.sNo.toString());
+                final otherStr =
+                    mqttProvider.getPumpOtherData(pump.sNo.toString());
+
+                final statusParts = statusStr?.split(',') ?? [];
+                if (statusParts.length > 1) {
+                  pump.status = int.tryParse(statusParts[1]) ?? pump.status;
+                }
+                final otherParts = otherStr?.split(',') ?? [];
+                if (otherParts.length >= 8) {
+                  pump.reason = otherParts[1];
+                  pump.setValue = otherParts[2];
+                  pump.actualValue = otherParts[3];
+                  pump.phase = otherParts[4];
+                  pump.voltage = otherParts[5];
+                  pump.current = otherParts[6];
+                  pump.onDelayLeft = otherParts[7];
+                }
+
+                final hasVoltage = pump.voltage.isNotEmpty;
+                final voltages =
+                    hasVoltage ? pump.voltage.split('_') : <String>[];
+                final currents =
+                    hasVoltage ? pump.current.split('_') : <String>[];
+                final List<String> columns = ['-', '-', '-'];
+                if (hasVoltage) {
+                  for (final pair in currents) {
+                    final parts = pair.trim().replaceAll('"', '').split(':');
+                    if (parts.length == 2) {
+                      final idx = int.tryParse(parts[0].trim());
+                      if (idx != null && idx >= 1 && idx <= columns.length) {
+                        columns[idx - 1] = parts[1].trim();
+                      }
+                    }
+                  }
+                }
+
+                final reasonInt = int.tryParse(pump.reason) ?? 0;
+                final showReason = reasonInt > 0 && reasonInt != 31;
+                final isRunning = pump.status == 1;
+
+                String connectedPhases() {
+                  const phaseNames = ['RC', 'YC', 'BC'];
+                  final connected = <String>[];
+                  for (int i = 0; i < columns.length && i < 3; i++) {
+                    final v = columns[i].trim();
+                    if (v != '-' && v.isNotEmpty) connected.add(phaseNames[i]);
+                  }
+                  return connected.isEmpty ? '-' : connected.join(' & ');
+                }
+
+                Widget buildRowBoxes(
+                    List<String> values, List<String> prefixes) {
+                  final safeVals = List.generate(
+                    3,
+                    (i) => i < values.length ? values[i] : '-',
+                  );
+                  return Row(
+                    children: List.generate(3, (index) {
+                      Color bgColor, borderColor;
+                      switch (index) {
+                        case 0:
+                          bgColor = Colors.red.shade100;
+                          borderColor = Colors.red.shade300;
+                          break;
+                        case 1:
+                          bgColor = Colors.yellow.shade100;
+                          borderColor = Colors.yellow;
+                          break;
+                        case 2:
+                          bgColor = Colors.blue.shade100;
+                          borderColor = Colors.blue.shade300;
+                          break;
+                        default:
+                          bgColor = Colors.white;
+                          borderColor = Colors.grey;
+                      }
+                      return Expanded(
+                        child: Container(
+                          margin: EdgeInsets.only(right: index < 2 ? 6 : 0),
+                          padding: const EdgeInsets.symmetric(
+                              vertical: 8, horizontal: 4),
+                          decoration: BoxDecoration(
+                            color: bgColor,
+                            border: Border.all(color: borderColor, width: 0.7),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            '${prefixes[index]} : ${safeVals[index]}',
+                            style: const TextStyle(
+                                fontSize: 11, fontWeight: FontWeight.w500),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      );
+                    }),
+                  );
+                }
+
+                return Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Header
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              pump.name.isNotEmpty
+                                  ? pump.name
+                                  : 'Pump ${pump.sNo.toInt()}',
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: isRunning
+                                  ? const Color(0xFFDCFCE7)
+                                  : const Color(0xFFF1F5F9),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              isRunning ? 'Running' : 'Standby',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: isRunning
+                                    ? const Color(0xFF16A34A)
+                                    : const Color(0xFF64748B),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          IconButton(
+                            icon: const Icon(Icons.close, size: 18),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                                minWidth: 28, minHeight: 28),
+                            onPressed: () => Navigator.of(dialogCtx).pop(),
+                          ),
+                        ],
+                      ),
+
+                      if (showReason) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: Colors.deepOrange.shade50,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  pump.reason == '8' &&
+                                          isTimeRegExp.hasMatch(
+                                              pump.actualValue.split('_').last)
+                                      ? '${PumpReasonCode.fromCode(reasonInt).content}, It will be restart automatically within ${pump.actualValue.split('_').last} (hh:mm:ss)'
+                                      : PumpReasonCode.fromCode(reasonInt)
+                                          .content,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.deepOrange,
+                                  ),
+                                ),
+                              ),
+                              if (!_pumpExcludedResetReasons
+                                  .contains(pump.reason))
+                                TextButton(
+                                  style: TextButton.styleFrom(
+                                    backgroundColor: Colors.redAccent.shade200,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 4),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  onPressed: () {
+                                    final payload = '${pump.sNo},1';
+                                    final payLoadFinal = jsonEncode({
+                                      "6300": {"6301": payload}
+                                    });
+                                    MqttService().topicToPublishAndItsMessage(
+                                      payLoadFinal,
+                                      '${AppConstants.publishTopic}/${widget.deviceId}',
+                                    );
+                                    _sendPumpManualLog(
+                                      context,
+                                      '${pump.name} Reset Manually',
+                                      payLoadFinal,
+                                    );
+                                    GlobalSnackBar.show(context,
+                                        'Reset comment sent successfully', 200);
+                                    Navigator.of(dialogCtx).pop();
+                                  },
+                                  child: const Text(
+                                    'Reset',
+                                    style: TextStyle(
+                                        fontSize: 11, color: Colors.white),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+
+                      if (hasVoltage) ...[
+                        const SizedBox(height: 10),
+                        if (!isNova) ...[
+                          if (F.appFlavor?.name.contains('smart') == true) ...[
+                            buildRowBoxes(
+                                voltages.take(3).toList(), ['RY', 'YB', 'BR']),
+                          ] else ...[
+                            if (voltages.length >= 6) ...[
+                              buildRowBoxes(
+                                  voltages.sublist(0, 3), ['RN', 'YN', 'BN']),
+                              const SizedBox(height: 6),
+                              buildRowBoxes(
+                                  voltages.sublist(3, 6), ['RY', 'YB', 'BR']),
+                            ] else ...[
+                              buildRowBoxes(voltages.take(3).toList(),
+                                  ['RN', 'YN', 'BN']),
+                            ],
+                          ],
+                          const SizedBox(height: 8),
+                          buildRowBoxes(columns, ['RC', 'YC', 'BC']),
+                        ] else ...[
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            title: const Text(
+                              'This pump connected with',
+                              style: TextStyle(
+                                  fontSize: 13, color: Colors.black54),
+                            ),
+                            trailing: Text(
+                              connectedPhases(),
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.black,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+
+                      if (isSourcePump) ...[
+                        const SizedBox(height: 12),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            MaterialButton(
+                              color: Colors.green,
+                              textColor: Colors.white,
+                              onPressed: () {
+                                String payload = '${pump.sNo},1,1';
+                                if (AppConstants.ecoGemModelList
+                                    .contains(widget.modelId)) {
+                                  payload = payload.replaceAll('.', ',');
+                                }
+                                final payLoadFinal = jsonEncode({
+                                  "6200": {"6201": payload}
+                                });
+                                MqttService().topicToPublishAndItsMessage(
+                                  payLoadFinal,
+                                  '${AppConstants.publishTopic}/${widget.deviceId}',
+                                );
+                                _sendPumpManualLog(
+                                  context,
+                                  '${pump.name} Start Manually',
+                                  payLoadFinal,
+                                );
+                                GlobalSnackBar.show(
+                                    context,
+                                    'Pump start comment sent successfully',
+                                    200);
+                                Navigator.of(dialogCtx).pop();
+                              },
+                              child: const Text('Start Manually'),
+                            ),
+                            const SizedBox(width: 8),
+                            MaterialButton(
+                              color: Colors.redAccent,
+                              textColor: Colors.white,
+                              onPressed: () {
+                                String payload = '${pump.sNo},0,1';
+                                if (AppConstants.ecoGemModelList
+                                    .contains(widget.modelId)) {
+                                  payload = payload.replaceAll('.', ',');
+                                }
+                                final payLoadFinal = jsonEncode({
+                                  "6200": {"6201": payload}
+                                });
+                                MqttService().topicToPublishAndItsMessage(
+                                  payLoadFinal,
+                                  '${AppConstants.publishTopic}/${widget.deviceId}',
+                                );
+                                _sendPumpManualLog(
+                                  context,
+                                  '${pump.name} Stop Manually',
+                                  payLoadFinal,
+                                );
+                                GlobalSnackBar.show(context,
+                                    'Pump stop comment sent successfully', 200);
+                                Navigator.of(dialogCtx).pop();
+                              },
+                              child: const Text('Stop Manually'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _sendPumpManualLog(
+      BuildContext context, String msg, String data) async {
+    try {
+      final userData = context.read<UserProvider>().loggedInUser;
+      final Map<String, Object> body = {
+        "userId": widget.customerId,
+        "controllerId": widget.controllerId,
+        "messageStatus": msg,
+        "hardware": jsonDecode(data),
+        "createUser": userData.id,
+      };
+      await Repository(HttpService()).sendManualOperationToServer(body);
+    } catch (e) {
+      debugPrint('Error logging pump manual operation: $e');
+    }
+  }
+
+  void _showFilterDetailsDialog(
+      BuildContext context, FilterSiteModel filterSite) {
+    final sensors = <MapEntry<SensorModel, String>>[];
+    if (filterSite.pressureIn != null) {
+      sensors.add(MapEntry(
+        SensorModel(
+          sNo: filterSite.pressureIn!.sNo,
+          name: filterSite.pressureIn!.name,
+          value: filterSite.pressureIn!.value,
+        ),
+        'Pressure Sensor',
+      ));
+    }
+    if (filterSite.pressureOut != null) {
+      sensors.add(MapEntry(
+        SensorModel(
+          sNo: filterSite.pressureOut!.sNo,
+          name: filterSite.pressureOut!.name,
+          value: filterSite.pressureOut!.value,
+        ),
+        'Pressure Sensor',
+      ));
+    }
+    if (sensors.isNotEmpty) {
+      _showMultiSensorsDialog(
+        context,
+        title: filterSite.name.isNotEmpty ? filterSite.name : 'Filtration Site',
+        sensors: sensors,
+      );
+      return;
+    }
+
+    showDialog<void>(
+      context: context,
+      builder: (dialogCtx) {
+        return AlertDialog(
+          title: Text(
+              filterSite.name.isNotEmpty ? filterSite.name : 'Filtration Site'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: filterSite.filters
+                .map((f) => Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        children: [
+                          Expanded(child: Text(f.name)),
+                          Text(
+                            f.status == 1 ? 'Backwashing' : 'Idle',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: f.status == 1
+                                  ? const Color(0xFF16A34A)
+                                  : const Color(0xFF64748B),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ))
+                .toList(),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  void _showSourceDetailsDialog(BuildContext context, WaterSourceModel source) {
+    if (source.level.isNotEmpty && source.floatSwitches.isEmpty) {
+      _showSensorDialog(context, source.level.first, 'Level Sensor');
+      return;
+    }
+
+    showDialog<void>(
+      context: context,
+      builder: (dialogCtx) {
+        return Dialog(
+          backgroundColor: Colors.white,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 400),
+            child: Consumer<MqttPayloadProvider>(
+              builder: (ctx, mqttProvider, _) {
+                return Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              source.name.isNotEmpty
+                                  ? source.name
+                                  : 'Water Source',
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.close, size: 18),
+                            onPressed: () => Navigator.of(dialogCtx).pop(),
+                          ),
+                        ],
+                      ),
+                      const Divider(height: 12),
+                      if (source.level.isNotEmpty) ...[
+                        InkWell(
+                          onTap: () {
+                            Navigator.of(dialogCtx).pop();
+                            _showSensorDialog(
+                                context, source.level.first, 'Level Sensor');
+                          },
+                          borderRadius: BorderRadius.circular(8),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                vertical: 6, horizontal: 4),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.waves_rounded,
+                                    size: 16, color: Color(0xFF0284C7)),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    source.level.first.name.isNotEmpty
+                                        ? source.level.first.name
+                                        : 'Level Sensor',
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                                Text(
+                                  '${_extractSensorPercent(mqttProvider, source.level.first.sNo.toString(), double.tryParse(source.level.first.value) ?? 0).toInt()}%',
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      color: Color(0xFF0284C7)),
+                                ),
+                                const SizedBox(width: 6),
+                                const Icon(Icons.open_in_new_rounded,
+                                    size: 14, color: Color(0xFF94A3B8)),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (source.floatSwitches.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Float Switches',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        ...source.floatSwitches.map((fs) {
+                          final upd = mqttProvider
+                              .getSensorUpdatedValve(fs.sNo.toString());
+                          final parts = upd?.split(',') ?? [];
+                          final st = parts.length > 2 ? parts[1] : null;
+                          final isLow = st == '0';
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    fs.name.isNotEmpty ? fs.name : fs.value,
+                                    style: const TextStyle(fontSize: 13),
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: isLow
+                                        ? const Color(0xFFDCFCE7)
+                                        : const Color(0xFFFEE2E2),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    isLow ? 'Low' : 'High',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                      color: isLow
+                                          ? const Color(0xFF16A34A)
+                                          : const Color(0xFFDC2626),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        }),
+                      ],
+                      if (source.level.isEmpty && source.floatSwitches.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 12),
+                          child: Text('No sensors attached to this source.'),
+                        ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _openFertilizerLivePanel(BuildContext context) {
+    final customerVM = context.read<CustomerScreenControllerViewModel>();
+    showGeneralDialog(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: "LiveData",
+      barrierColor: Colors.black45,
+      transitionDuration: const Duration(milliseconds: 300),
+      pageBuilder: (_, __, ___) {
+        return Align(
+          alignment: Alignment.centerRight,
+          child: Material(
+            color: Colors.white,
+            elevation: 10,
+            child: SizedBox(
+              width: 600,
+              height: double.infinity,
+              child: ChangeNotifierProvider.value(
+                value: customerVM,
+                child: FertilizerLivePanel(
+                  deviceId: widget.deviceId,
+                  controllerId: widget.controllerId,
+                  customerId: widget.customerId,
+                  isWide: true,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+      transitionBuilder: (_, animation, __, child) {
+        return SlideTransition(
+          position: Tween(
+            begin: const Offset(1, 0),
+            end: Offset.zero,
+          ).animate(animation),
+          child: child,
+        );
+      },
+    );
+  }
 }
 
 // -------------------------------------------------------------
@@ -12444,6 +14437,11 @@ class _WaterSourceCardData {
   final String topFloatOutlet;
   final String bottomFloatOutlet;
   final String outletWaterMeter;
+  final WaterSourceModel? sourceModel;
+  final Map<String, PumpModel> pumpLookup;
+  final Map<String, ValveModel> valveLookup;
+  final SensorModel? levelSensorModel;
+  final SensorModel? waterMeterModel;
 
   const _WaterSourceCardData({
     required this.name,
@@ -12460,6 +14458,11 @@ class _WaterSourceCardData {
     required this.topFloatOutlet,
     required this.bottomFloatOutlet,
     this.outletWaterMeter = '',
+    this.sourceModel,
+    this.pumpLookup = const {},
+    this.valveLookup = const {},
+    this.levelSensorModel,
+    this.waterMeterModel,
   });
 
   int get totalPumps => inletPumps.length + outletPumps.length;
@@ -12836,7 +14839,7 @@ class _AlarmRightCornerPanel extends StatefulWidget {
 }
 
 class _AlarmRightCornerPanelState extends State<_AlarmRightCornerPanel> {
-  late List<_ParsedAlarmItem> _alarms;
+  List<_ParsedAlarmItem> _alarms = [];
 
   @override
   void initState() {
@@ -12849,26 +14852,7 @@ class _AlarmRightCornerPanelState extends State<_AlarmRightCornerPanel> {
         ? widget.vm.alarmDL
         : widget.mqttProvider.alarmDL;
     final valid = rawAlarms.where((a) => a.trim().isNotEmpty).toList();
-
-    if (valid.isNotEmpty) {
-      _alarms = valid.map((raw) => _parseRawAlarm(raw)).toList();
-    } else {
-      // Sample alarm item for immediate display and testing reset functionality
-      _alarms = [
-        _ParsedAlarmItem(
-          raw: '1,1,1,0,0,26-11-2026,04:15 PM,1',
-          id: '1',
-          lineSNo: '1',
-          location: widget.master.irrigationLine.isNotEmpty
-              ? widget.master.irrigationLine.first.name
-              : 'Irrigation Line 1',
-          alarmCode: 1,
-          message: 'Low Pressure in Line 1',
-          time: DateFormat('hh:mm a').format(DateTime.now()),
-          isCritical: false,
-        ),
-      ];
-    }
+    _alarms = valid.map((raw) => _parseRawAlarm(raw)).toList();
   }
 
   _ParsedAlarmItem _parseRawAlarm(String raw) {
@@ -12887,9 +14871,17 @@ class _AlarmRightCornerPanelState extends State<_AlarmRightCornerPanel> {
         .firstOrNull;
     if (matchedLine != null) location = matchedLine.name;
 
-    String time = values.length > 6
-        ? '${values[5]} ${values[6]}'
-        : DateFormat('dd MMM, hh:mm a').format(DateTime.now());
+    final datePart = values.length > 5 ? values[5].trim() : '';
+    final timePart = values.length > 6 ? values[6].trim() : '';
+    final combinedDateTime = '$datePart $timePart'.trim();
+    String time = '--';
+    if (combinedDateTime.isNotEmpty) {
+      try {
+        time = Formatters().formatRelativeTime(combinedDateTime);
+      } catch (_) {
+        time = combinedDateTime;
+      }
+    }
     bool isCritical = values.length > 7 ? (values[7].trim() != '1') : true;
 
     return _ParsedAlarmItem(

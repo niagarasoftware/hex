@@ -52,7 +52,7 @@ class _NormalCriticalInConstantState extends State<NormalCriticalInConstant> {
               animation: selectedIrrigationLine,
               builder: (context, child){
                 return DataTable2(
-                    dataRowHeight: AppConstants.ecoGemModelList.contains(widget.constPvd.userData['modelId']) ? 56.0 : 96.0,
+                    dataRowHeight: AppConstants.ecoGemModelList.contains(widget.constPvd.userData['modelId']) ? 64.0 : 108.0,
                     headingRowHeight: 44.0,
                     headingRowColor: WidgetStatePropertyAll(colorScheme.surfaceContainerLow),
                     border: TableBorder.all(

@@ -280,40 +280,106 @@ class _AllCustomerSearchBarState extends State<AllCustomerSearchBar> {
       itemCount: widget.viewModel.searchResults.length,
       itemBuilder: (context, index) {
         final customer = widget.viewModel.searchResults[index];
+        final colorScheme = Theme.of(context).colorScheme;
+
         return ListTile(
+          dense: true,
           leading: CircleAvatar(
-            backgroundColor: Colors.blue.shade100,
+            backgroundColor: colorScheme.primaryContainer,
             child: Text(
               customer.userName.isNotEmpty ? customer.userName[0].toUpperCase() : '?',
-              style: const TextStyle(fontWeight: FontWeight.bold),
+              style: TextStyle(fontWeight: FontWeight.bold, color: colorScheme.onPrimaryContainer),
             ),
           ),
           title: Text(
             customer.userName,
-            style: const TextStyle(fontWeight: FontWeight.w500),
+            style: TextStyle(fontWeight: FontWeight.bold, color: colorScheme.onSurface, fontSize: 13.5),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          subtitle: Row(
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.phone, size: 12, color: Colors.grey),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Text(
-                  '+${customer.countryCode} ${customer.mobileNumber}',
-                  style: const TextStyle(fontSize: 12, color: Colors.grey),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+              Row(
+                children: [
+                  Icon(Icons.phone, size: 12, color: colorScheme.onSurfaceVariant),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      '+${customer.countryCode} ${customer.mobileNumber}',
+                      style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
               ),
+              if (customer.hierarchy.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                _buildHierarchyWidget(context, customer),
+              ],
             ],
           ),
-          trailing: const Icon(Icons.chevron_right, color: Colors.grey),
+          trailing: Icon(Icons.chevron_right, color: colorScheme.onSurfaceVariant),
           onTap: () {
             _selectCustomer(customer);
           },
         );
       },
+    );
+  }
+
+  Widget _buildHierarchyWidget(BuildContext context, Customer customer) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final hierarchyList = customer.hierarchy.isNotEmpty
+        ? customer.hierarchy
+        : (customer.userName.isNotEmpty ? [customer.userName] : []);
+
+    if (hierarchyList.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final String fullHierarchyString = hierarchyList.join(' → ');
+
+    final List<InlineSpan> spans = [];
+    for (int i = 0; i < hierarchyList.length; i++) {
+      final name = hierarchyList[i];
+      final isLast = i == hierarchyList.length - 1;
+
+      spans.add(
+        TextSpan(
+          text: name,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: isLast ? FontWeight.bold : FontWeight.w500,
+            color: isLast ? colorScheme.primary : colorScheme.onSurfaceVariant,
+          ),
+        ),
+      );
+
+      if (!isLast) {
+        spans.add(
+          TextSpan(
+            text: ' → ',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w400,
+              color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
+            ),
+          ),
+        );
+      }
+    }
+
+    return Tooltip(
+      message: fullHierarchyString,
+      waitDuration: const Duration(milliseconds: 300),
+      child: Text.rich(
+        TextSpan(children: spans),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
     );
   }
 }

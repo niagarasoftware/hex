@@ -94,11 +94,8 @@ class _GlobalLimitScreenState extends State<GlobalLimitScreen> {
               body: SafeArea(
                 child: Padding(
                     padding: const EdgeInsets.all(8.0),
-                    child: SizedBox(
-                      width: MediaQuery.of(context).size.width,
-                      height: MediaQuery.of(context).size.height,
-                      child: Column(
-                        children: [
+                    child: Column(
+                      children: [
                           const SizedBox(
                             height: 10,
                           ),
@@ -266,7 +263,7 @@ class _GlobalLimitScreenState extends State<GlobalLimitScreen> {
                           ),
                         ],
                       ),
-                    )),
+                    ),
               ),
             );
           } else {
